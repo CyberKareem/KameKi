@@ -23,11 +23,9 @@ CONTENT_W = PAGE_W - MARGIN_L - MARGIN_R
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
-# 2026 rebrand. The wordmark is near-black with a blue shield and shipped on a
-# solid white ground, which assets/ejabi-logo-2026.png lifts to transparency.
-# It therefore needs a LIGHT cover ground, the inverse of the retired red-on-
-# dark mark, so the cover band below is white with a blue rule rather than a
-# dark slab.
+# The cover ground is light and closed by an accent rule, so a logo with pale
+# lettering needs a dark version to be legible on it. A solid white background
+# in the image is simply invisible there rather than wrong.
 # Supplied by the operator, or absent. See branding.py.
 LOGO_PATH = branding.LOGO
 LOGO_W = 176.0

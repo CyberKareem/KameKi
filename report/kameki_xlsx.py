@@ -5,9 +5,9 @@ from openpyxl.worksheet.cell_range import MultiCellRange
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-# 2026 Ejabi rebrand, sampled from the wordmark: brand blue #2851FF, brand
-# black #0A0E1A. Severity red and orange stay as they are, because they carry
-# meaning rather than brand.
+# Header fills take the configured accent. Severity red and orange are not
+# configurable: they carry meaning rather than brand, and a reader who has
+# seen one report should read the next one the same way.
 # Header rows carry the brand blue with white type, matching the PDF tables.
 BLUE = 'FF' + branding.BRAND_ACCENT.lstrip('#').upper()
 GREY = 'FFDDDDDD'

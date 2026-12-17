@@ -29,15 +29,43 @@ eq "knowledge base entries" 9 "$(ls -1 report/kb/*.json 2>/dev/null | wc -l | tr
 
 echo
 echo "no client data ships in it"
-# Every one of these was present when the generator was brought in, and each
-# belonged to a real engagement.
-LEAKED=""
-for p in investbank miskpay misk-pay ist-sy infotec cyberteq ro.va IB-Eservices \
-         jtf.com bindar tamkeen IMDAD 'BLUE-' SWIFT1 'INVEST-' 'DC-HQ' 'PERSO-'; do
-  grep -rqi -- "$p" report/*.py report/kb/*.json 2>/dev/null && LEAKED="$LEAKED $p"
-done
-[ -z "$LEAKED" ] && ok "no client identifier in report/" \
-                 || no "no client identifier in report/" none "$LEAKED"
+# The generator arrived carrying four engagements' data. Checking for it by
+# NAME would mean listing those clients in a public test file, which is the
+# disclosure the check exists to prevent -- the same trap the runtime
+# engagement filter fell into. So the check is structural, and an operator
+# who wants the by-name check too can point KAMEKI_PRIOR_CLIENTS at their own
+# list of past engagements.
+# A NetBIOS name is uppercase, hyphenated, and made of neither English words
+# nor protocol vocabulary. Two allowances:
+#
+#   PLACEHOLDER  the names this knowledge base was scrubbed TO, which are
+#                deliberately of the shape <ROLE>-<digits> so both this check
+#                and the runtime engagement filter can recognise them;
+#   KNOWN        identifier schemes and protocol names that share the shape.
+#
+# Anything else is almost certainly a machine from somebody's estate, which
+# is how eight of them were found after three scrubbing passes had already
+# run.
+PLACEHOLDER='^(HOST|DC|APP|DB|CAS|MBX|SEC|FS|HV|WKS|SRV|WEB|PRN|SCAN|BACKUP|VOICE|PAY|DIR|CAM|SW|DIRSYNC)-[0-9]+-?$'
+# FS-SMB1 is the Windows feature name in Remove-WindowsFeature, not a host.
+KNOWN='^(CVE|CWE|NVD|RFC|CNVD|EDB|MSF|SSV|ADV|MS[0-9]+|MS|KAMEKI|WES|HP|NBT|MIT|CRAM|AES|RID|SAMR|ZOOKEEPER|WEBLOGIC|INTRA|TEST|JSON|SMB|BACKUP)-|^FS-SMB1$'
+WORDS='^(CROSS|DE|DETECTION|DNS|ENDPOINT|ENVIRONMENT|FALSE|FOUR|LEGAL|LOW|NEGATIVE|NON|OPEN|PERMISSION|PORT|PRESENT|RE|RELEASE|SCOPE|SUB|TEMPLATE|THE|TOP|TWO|ZERO|ID)-'
+HOSTISH=$(grep -rhoE '\b[A-Z][A-Z0-9]*-[A-Z0-9]{2,}[A-Z0-9-]*\b' report/kb/*.json 2>/dev/null \
+          | grep -vE "$PLACEHOLDER" | grep -vE "$KNOWN" | grep -vE "$WORDS" | sort -u)
+[ -z "$HOSTISH" ] && ok "no NetBIOS-shaped hostname in the knowledge base" \
+                  || no "no NetBIOS-shaped hostname in the knowledge base" none "$(echo "$HOSTISH" | tr '\n' ' ')"
+
+if [ -n "${KAMEKI_PRIOR_CLIENTS:-}" ] && [ -f "${KAMEKI_PRIOR_CLIENTS}" ]; then
+  LEAKED=""
+  while read -r pat; do
+    case "$pat" in ''|'#'*) continue ;; esac
+    grep -rqiF -- "$pat" report/*.py report/kb/*.json 2>/dev/null && LEAKED="$LEAKED $pat"
+  done < "$KAMEKI_PRIOR_CLIENTS"
+  [ -z "$LEAKED" ] && ok "no prior-engagement identifier in report/" \
+                   || no "no prior-engagement identifier in report/" none "$LEAKED"
+else
+  ok "prior-engagement check skipped" "set KAMEKI_PRIOR_CLIENTS to enable"
+fi
 
 IPS=$(grep -rhoE '\b(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+\.[0-9]+\b' \
       report/*.py report/kb/*.json 2>/dev/null | sort -u | wc -l | tr -d ' ')
