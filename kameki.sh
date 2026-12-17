@@ -560,6 +560,75 @@ llm_ask(){
 # =====================================================================
 #  install
 # =====================================================================
+# ---------------------------------------------------------------------
+#  Package manager abstraction
+#
+#  The installer hardcoded apt-get and dpkg, so on anything that is not
+#  Debian-family it ran apt-get, failed with "command not found", and reported
+#  a degraded install without saying why. PCI estates are frequently RHEL
+#  family, so "install it on the jump host you were given" could not be done
+#  at all there.
+#
+#  Package NAMES differ as much as the managers. Each entry below is the name
+#  on that distribution, or empty where no package exists and the tool has to
+#  come from pip or a release binary.
+pkg_mgr(){
+  if   command -v apt-get >/dev/null 2>&1; then echo apt
+  elif command -v dnf     >/dev/null 2>&1; then echo dnf
+  elif command -v yum     >/dev/null 2>&1; then echo yum
+  elif command -v zypper  >/dev/null 2>&1; then echo zypper
+  elif command -v pacman  >/dev/null 2>&1; then echo pacman
+  elif command -v apk     >/dev/null 2>&1; then echo apk
+  else echo none; fi
+}
+
+pkg_names(){ # manager -> the system package set for that distribution
+  case "$1" in
+    apt)    echo "nmap jq gawk curl git zstd unzip python3-pip pipx onesixtyone poppler-utils" ;;
+    dnf|yum) echo "nmap jq gawk curl git zstd unzip python3-pip pipx poppler-utils" ;;
+    zypper) echo "nmap jq gawk curl git zstd unzip python3-pip python3-pipx poppler-tools" ;;
+    pacman) echo "nmap jq gawk curl git zstd unzip python-pip python-pipx poppler" ;;
+    apk)    echo "nmap jq gawk curl git zstd unzip py3-pip py3-pipx poppler-utils" ;;
+    *)      echo "" ;;
+  esac
+}
+
+pkg_update(){
+  case "$1" in
+    apt)     apt-get update -qq ;;
+    dnf)     dnf -q makecache ;;
+    yum)     yum -q makecache ;;
+    zypper)  zypper --non-interactive --quiet refresh ;;
+    pacman)  pacman -Sy --noconfirm >/dev/null 2>&1 ;;
+    apk)     apk update >/dev/null 2>&1 ;;
+    *)       return 1 ;;
+  esac
+}
+
+pkg_install(){ # manager, then one or more package names
+  local m="$1"; shift
+  case "$m" in
+    apt)     apt-get install -y -qq "$@" >/dev/null 2>&1 ;;
+    dnf)     dnf install -y -q "$@" >/dev/null 2>&1 ;;
+    yum)     yum install -y -q "$@" >/dev/null 2>&1 ;;
+    zypper)  zypper --non-interactive --quiet install "$@" >/dev/null 2>&1 ;;
+    pacman)  pacman -S --noconfirm --needed "$@" >/dev/null 2>&1 ;;
+    apk)     apk add --quiet "$@" >/dev/null 2>&1 ;;
+    *)       return 1 ;;
+  esac
+}
+
+# onesixtyone is packaged on Debian only; everywhere else SNMP sweeping is
+# simply unavailable rather than silently assumed present.
+pkg_note(){
+  case "$1" in
+    apt) : ;;
+    none) : ;;
+    *) dim "onesixtyone is not packaged here; SNMP default-string sweeping"
+       dim "will be skipped unless you install it by hand" ;;
+  esac
+}
+
 cmd_install(){
   local BUNDLE=""
   while [ $# -gt 0 ]; do
@@ -619,30 +688,42 @@ cmd_install(){
 
   # Check the two egress paths the online install needs before using them.
   if net_open archive.ubuntu.com 80 || net_open deb.debian.org 80 \
-     || net_open security.ubuntu.com 80; then :; else
-    warn "no outbound access to the distribution mirrors on port 80"
+     || net_open security.ubuntu.com 80 || net_open mirrors.fedoraproject.org 443 \
+     || net_open cdn.redhat.com 443 || net_open pypi.org 443; then :; else
+    warn "no outbound access to the distribution mirrors"
     dim "package installation will fail here. build a bundle where you do"
     dim "have internet, then carry it in:"
     dim "  sudo $0 bundle"
     dim "  sudo $0 install --bundle <file>"
     DEGRADED=1
   fi
+  local PM; PM=$(pkg_mgr)
+  if [ "$PM" = none ]; then
+    err "no supported package manager found"
+    dim "kameki installs through apt, dnf, yum, zypper, pacman or apk."
+    dim "Install these by hand and re-run doctor:"
+    dim "  nmap jq gawk curl git python3-pip"
+    dim "  pip3 install netexec wesng"
+    exit 1
+  fi
+  info "package manager: $PM"
+  pkg_note "$PM"
+
   info "updating package lists"
-  apt-get update -qq || { warn "apt update had errors"; DEGRADED=1; }
+  pkg_update "$PM" || { warn "package list update had errors"; DEGRADED=1; }
 
   info "installing system packages"
-  # One apt-get call for the whole set is all-or-nothing when a name will not
-  # resolve, and returns a single exit code when one download fails. Either way
-  # the old code warned once and moved on, so a missing package was only
-  # discovered later by doctor. Retry individually and name what is missing.
-  local -a SYS_PKGS=(nmap jq gawk curl git zstd unzip python3-pip pipx
-                     onesixtyone poppler-utils)
+  # One call for the whole set is all-or-nothing when a name will not resolve,
+  # and returns a single exit code when one download fails. Either way the old
+  # code warned once and moved on, so a missing package was only discovered
+  # later by doctor. Retry individually and name what is missing.
+  local -a SYS_PKGS
+  read -r -a SYS_PKGS <<< "$(pkg_names "$PM")"
   local MISSING_PKGS="" pkg
-  if ! apt-get install -y -qq "${SYS_PKGS[@]}" >/dev/null 2>&1; then
+  if ! pkg_install "$PM" "${SYS_PKGS[@]}"; then
     warn "bulk package install failed, retrying one at a time"
     for pkg in "${SYS_PKGS[@]}"; do
-      apt-get install -y -qq "$pkg" >/dev/null 2>&1 \
-        || MISSING_PKGS="$MISSING_PKGS $pkg"
+      pkg_install "$PM" "$pkg" || MISSING_PKGS="$MISSING_PKGS $pkg"
     done
   fi
   if [ -n "$MISSING_PKGS" ]; then
@@ -1096,10 +1177,23 @@ MISS=0
 chk(){ if command -v "$1" >/dev/null 2>&1; then printf "    %-14s ok\n" "$1"; return 0
        else printf "    %-14s MISSING  ->  %s\n" "$1" "$2"; return 1; fi }
 
-chk nmap   "sudo apt install nmap -y"                               || MISS=1
+# The hint has to name a command the operator can actually run. It said
+# "sudo apt install" on every distribution, which is no help on the RHEL-family
+# hosts PCI estates tend to standardise on.
+_PM=$(pkg_mgr)
+case "$_PM" in
+  apt)    _INST="sudo apt install -y" ;;
+  dnf)    _INST="sudo dnf install -y" ;;
+  yum)    _INST="sudo yum install -y" ;;
+  zypper) _INST="sudo zypper install -y" ;;
+  pacman) _INST="sudo pacman -S --needed" ;;
+  apk)    _INST="sudo apk add" ;;
+  *)      _INST="install with your package manager:" ;;
+esac
+chk nmap   "$_INST nmap"                                            || MISS=1
 chk nxc    "pipx install git+https://github.com/Pennyw0rth/NetExec"  || MISS=1
-chk jq     "sudo apt install jq -y"                                  || MISS=1
-chk python3 "sudo apt install python3 -y"                            || MISS=1
+chk jq     "$_INST jq"                                              || MISS=1
+chk python3 "$_INST python3"                                        || MISS=1
 [ "$MISS" -eq 1 ] && { err "Install the core tools above, then re-run."; exit 1; }
 
 # --- optional components
