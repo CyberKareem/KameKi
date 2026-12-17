@@ -1,0 +1,697 @@
+{
+ "entries": [
+  {
+   "id": "jdwp-unauthenticated-debug-port",
+   "name": "Java Debug Wire Protocol (JDWP) Listening on Network Interface - Unauthenticated Remote Code Execution",
+   "category": "configuration",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 9.8,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+   "cve": "NOCVE",
+   "cwe": "CWE-306",
+   "summary": "The Java Debug Wire Protocol (JDWP) agent of a Java Virtual Machine is bound to a network-reachable interface. JDWP is the transport used by Java debuggers to attach to a running JVM. The protocol contains no authentication, no authorisation and no transport encryption whatsoever - by design it assumes the debug socket is only reachable from a trusted local debugger. Any party able to open a TCP connection to the port can attach a debugger, inspect and modify arbitrary object state, invoke arbitrary methods and therefore execute arbitrary operating-system commands in the security context of the JVM process. Nmap positively fingerprinted the JDWP handshake and extracted the JVM version, confirming the debug agent is live and answering.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) has a Java Debug Wire Protocol agent listening on {port}. Nmap service detection returned:\n\n  {port}  open  {service}  {version}\n\nJDWP performs no authentication of the attaching debugger. An unauthenticated attacker with TCP reach to {port} can attach, call java.lang.Runtime.getRuntime().exec() and obtain command execution as the account running the JVM.",
+   "impact": "Complete compromise of the application server. An attacker can read every object held in the JVM heap (in a banking application this includes in-flight transaction data, database connection strings and session tokens), alter application logic at runtime, and execute arbitrary operating-system commands as the JVM service account. Because the exploit runs inside the trusted application process, it typically bypasses application-level authentication, authorisation and audit logging entirely.",
+   "solution": "Disable remote debugging on all production and pre-production systems. Remove the -agentlib:jdwp / -Xrunjdwp JVM start-up arguments (or the equivalent JAVA_OPTS / setenv entry) and restart the application server. Where debugging is genuinely required for a maintenance window, bind the agent to the loopback interface only (address=127.0.0.1:<port>), reach it over an SSH tunnel, and disable it again afterwards. As a compensating control, block the JDWP port at the host firewall and at the network layer so that it is not reachable from user VLANs.",
+   "solution_type": "Mitigation",
+   "affected": "Any Java Virtual Machine started with the JDWP agent enabled and bound to a non-loopback address. Observed here on Java 1.8 application servers (JDWP reference implementation, builds 1.8.0_65 and 1.8.0_311); the banner does not identify the JDK vendor.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "JDWP was never intended to be exposed; the JDWP specification explicitly states that the protocol provides no security and that the channel must be secured by other means. Exploitation is fully public and trivially automated (for example the well-known jdwp-shellifier tooling): the attacker completes the JDWP handshake, sets a breakpoint on a frequently called method, waits for it to be hit, and then uses the invokeMethod command to call Runtime.exec. No credentials, no user interaction and no memory-corruption primitive are required, which is why this is scored at the maximum CVSS v2 base of 10.0 (complete confidentiality, integrity and availability loss over the network with no authentication). TCP/9009 is not an IANA-assigned or vendor-default JDWP port - the JDWP transport address is chosen by whoever writes the JVM start-up arguments - so the fact that all four affected hosts use the same port indicates a site-local convention applied across the Java application estate, most plausibly a start-up script or deployment template that carries the debug agent into production. That makes this a configuration-standard problem rather than four independent mistakes, and the remediation should be applied to the template as well as to the four hosts.",
+   "references": [
+    "https://docs.oracle.com/javase/8/docs/technotes/guides/jpda/conninv.html",
+    "https://ioactive.com/hacking-java-debug-wire-protocol-or-how/",
+    "https://cwe.mitre.org/data/definitions/306.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt sequentially. A line matching ^Nmap scan report for (?:(\\S+) \\()?(\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?$ sets the current host (group 1 = hostname, may be absent; group 2 = ip). Subsequent lines matching ^(\\d+)/(tcp|udp)\\s+open\\s+(\\S+)(?:\\s+(.*?))?\\s*$ yield (port, proto, service, version) for the current host. EMIT one finding per (ip, port) where service == 'jdwp' exactly (no trailing '?'). Substitute the raw version string into {version}. Expected matches: the first scope = 4 findings on 4 hosts, all on 9009/tcp (198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10); the second scope = 0."
+  },
+  {
+   "id": "zookeeper-unauthenticated-access",
+   "name": "Apache ZooKeeper Administrative Interface Accepts Unauthenticated Commands",
+   "category": "configuration",
+   "severity": "HIGH",
+   "cvss_v2_score": 7.5,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:P/I:P/A:P",
+   "cvss_v3_score": 7.3,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L",
+   "cve": "NOCVE",
+   "cwe": "CWE-306",
+   "summary": "An Apache ZooKeeper ensemble member accepts client connections on its client port (TCP/2181) without requiring any authentication. The scanner sent the unauthenticated four-letter-word command 'envi' and the service answered in full, returning the ZooKeeper version, the server's own host name, the JVM version and the complete Java class path of the process. No credentials were supplied at any point. Read access to the znode tree itself was NOT exercised by this check. That the tree is anonymously readable is an inference, not an observation: it follows from the disclosed version (3.4.13), whose branch ships the default ACL world:anyone:cdrwa. The separate reason the 'envi' command was answered at all is that the four-letter-word whitelist was only introduced in ZooKeeper 3.5.3 and does not exist in the 3.4 branch.",
+   "detection_result_tpl": "The ZooKeeper service on {ip}:{port} answered the unauthenticated four-letter-word command 'envi' (sent as 'envi\\r\\nquit\\r\\n'). No credentials were supplied.\n\nVersion disclosed by the service:\n  {detail}\n\nThe same response additionally disclosed the server host name ({hostname}), the JVM version and the full Java class path of the ZooKeeper process. Unauthenticated access to the ZooKeeper administrative interface is therefore confirmed for any host able to reach {ip}:{port}.",
+   "impact": "Confirmed by this assessment: an unauthenticated attacker can query the ZooKeeper administrative interface and recover the server host name, the JVM version and the full class path of the process. The class path identifies the application stack that the ensemble supports and the on-disk layout of the installation, which is directly useful for targeting the host.\n\nNot exercised, but expected from the disclosed configuration: ZooKeeper 3.4.x applies the default ACL world:anyone:cdrwa, under which the same anonymous session can enumerate and read the whole znode tree - typically service discovery entries, cluster topology, broker and node registrations and feature flags - and can also create, modify or delete znodes, which would allow an attacker to redirect dependent services to attacker-controlled endpoints or to take the dependent cluster offline. Read and write access to the znode tree should be verified on the host during remediation planning rather than assumed from this report.",
+   "solution": "Restrict the client port with host and network firewall rules so that only the application servers that legitimately use the ensemble can reach it - this is the control that can be applied immediately and it does not depend on the vendor. Where the ensemble is directly administrable, enable authentication and authorisation on it: configure SASL/Kerberos (or, as a minimum, ZooKeeper digest authentication) via the authProvider setting, set restrictive ACLs on every znode in place of the default world:anyone:cdrwa, and enable the client-to-server and server-to-server TLS listeners. Where the ensemble is embedded in a vendor appliance (as it is here), raise the exposure and the end-of-life ZooKeeper version with the vendor rather than upgrading the component in place, because an in-place upgrade is likely to be unsupported and to break the appliance.",
+   "solution_type": "Mitigation",
+   "affected": "Apache ZooKeeper 3.4.13 (version string recovered from the service). Observed here as the ZooKeeper instance embedded in an Avaya Proactive Outreach Manager appliance alongside Apache Kafka 2.2.0, as identified from the Java class path disclosed in the 'envi' response. Any ZooKeeper deployment left on default ACLs and without SASL authentication is affected.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "ZooKeeper ships with no authentication enabled and a fully permissive default ACL, so an ensemble is anonymously readable and writable from the moment it starts unless an administrator explicitly hardens it. EVIDENCE CAVEAT: the check that matched here is the four-letter-word 'envi' command, not a native-protocol getChildren call, so what this report can assert is unauthenticated access to the administrative interface and the configuration data it returned. The four-letter-word whitelist (zookeeper.4lw.commands.whitelist) that would normally block this was introduced in ZooKeeper 3.5.3 and does not exist in the 3.4 branch running here, which is why the command was answered. Scoring: confidentiality, integrity and availability are each rated Partial/Low because the service requires no authentication and the 3.4 default ACL grants read, write and delete to any anonymous session; only the read of the administrative 'envi' output was actually exercised, so the integrity and availability components reflect the configuration the service reports rather than an observed capability. The 3.4 branch is also out of support - 3.4.14 (2019) was its final release and the branch was declared end-of-life in 2020 - so it receives no security fixes.",
+   "references": [
+    "https://zookeeper.apache.org/doc/current/zookeeperAdmin.html#sc_authOptions",
+    "https://zookeeper.apache.org/doc/current/zookeeperProgrammers.html#sc_ZooKeeperAccessControl",
+    "https://cwe.mitre.org/data/definitions/306.html"
+   ],
+   "source_files": [
+    "nuclei.json"
+   ],
+   "detection_logic": "Read nuclei.json as JSONL (one JSON object per non-empty line). EMIT one finding per line where obj['template-id'] == 'exposed-zookeeper'. Set {ip} = obj['ip'], {port} = obj['port'], {service} = 'zookeeper', and {detail} = the first element of obj['extracted-results'] (a string of the form 'zookeeper.version=...'). Set {hostname} as follows: take obj['response'], split it on newlines, and if a line starts with 'host.name=' use the remainder of that line; otherwise fall back to the hostname from the service-cves.txt parse for the same ip; if neither is available emit an empty string. (For the first scope this yields 'APP-04.corp.example', which does NOT appear in service-cves.txt because 198.51.100.10 has no PTR record there.) NOTE FOR THE GENERATOR: TCP port 2181 is NOT present in service-cves.txt (nmap's default top-1000 port set does not include it), so this finding must be sourced from nuclei.json alone and the host's port list in the Assets/Ports tables must NOT be expected to contain 2181. Expected matches: the first scope = 1 finding (198.51.100.10:2181); the second scope = 0."
+  },
+  {
+   "id": "snmpv1-default-public-community",
+   "name": "SNMP Agent Accepts the Default 'public' Community String (SNMPv1)",
+   "category": "configuration",
+   "severity": "HIGH",
+   "cvss_v2_score": 7.5,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:P/I:P/A:P",
+   "cvss_v3_score": 7.5,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-1392",
+   "summary": "A network device is running an SNMP version 1 agent that still answers to the vendor default community string 'public'. In SNMPv1 and SNMPv2c the community string is the only authenticator, and it is transmitted in cleartext inside every UDP datagram. The scanner issued an unauthenticated SNMPv1 GET using the community 'public' and received a valid response containing the device's sysName, confirming that the default community is accepted.",
+   "detection_result_tpl": "An SNMPv1 GET request using the default community string 'public' was sent to {ip}:{port}/udp and was answered by the agent.\n\nValue returned for sysName.0:\n  {detail}\n\nNo credentials other than the default community string were required.",
+   "impact": "Any unauthenticated party able to send UDP datagrams to the agent can walk the device MIB. On network infrastructure this discloses the full interface and IP addressing table, routing and ARP tables, VLAN configuration, running processes, uptime, hardware and firmware inventory, and neighbouring device identities - a complete internal network map that substantially accelerates lateral movement. If a read-write community is also left at a default value (this was not tested), the same interface permits configuration change and, on many platforms, retrieval or replacement of the running configuration, which is equivalent to administrative control of the device.",
+   "solution": "Remove the 'public' community string from the device configuration. Where SNMP monitoring is required, migrate to SNMPv3 with authPriv (SHA authentication and AES privacy) and unique per-device credentials. Where SNMPv3 is not supported by the platform, replace default community strings with long random values, mark them read-only, and bind them to an access list that permits only the addresses of the authorised NMS. Filter UDP/161 and UDP/162 at the network edge and on user-facing VLANs so that only the monitoring platform can reach the agents.",
+   "solution_type": "Mitigation",
+   "affected": "SNMP agents on network devices (switches and routers) configured for SNMPv1/v2c with the default 'public' community string.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "SNMPv1 has no cryptographic authentication: the community string is a plaintext shared secret carried in every packet, so it is both guessable and trivially recoverable by anyone who can observe or replay management traffic. 'public' is the factory default on essentially every vendor's platform and is the first string any attacker or commodity scanner attempts. Because SNMP runs over UDP the source address is easily spoofed, which additionally makes an open agent usable as a reflection and amplification source in denial-of-service attacks against third parties. Scoring follows the long-published vendor plugin rating for default SNMP community strings (CVSS v2 7.5, AV:N/AC:L/Au:N/C:P/I:P/A:P). Note for the reviewer: this assessment positively confirmed only unauthenticated READ of sysName; read-write access was not attempted, so the Integrity and Availability components reflect the standard rating for this weakness class rather than an observed capability. The sysName values recovered ('core-switch', 'Servers-SW-TOR') indicate these are core and top-of-rack switches, which raises the practical business impact above the base score.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc1157",
+    "https://www.tenable.com/plugins/nnm/1344",
+    "https://www.cisa.gov/news-events/alerts/2014/01/17/udp-based-amplification-attacks"
+   ],
+   "source_files": [
+    "nuclei.json"
+   ],
+   "detection_logic": "Read nuclei.json as JSONL. EMIT one finding per line where obj['template-id'] == 'snmpv1-community-detect-string'. Set {ip} = obj['ip'], {port} = obj['port'] (the value is '161'; the probe is UDP even though nuclei records the bare number - render it as '161/udp'), {detail} = the first element of obj['extracted-results'] (the device sysName), {service} = 'snmp'. If more than one line exists for the same (ip, port), deduplicate to a single finding. IMPORTANT: these hosts are NOT the same hosts that expose TCP/161 in service-cves.txt - do not merge this finding with 'snmp-tcp-port-exposed'. Expected matches: the first scope = 0; the second scope = 2 findings (198.51.100.10 sysName 'core-switch', 198.51.100.10 sysName 'Servers-SW-TOR')."
+  },
+  {
+   "id": "berkeley-rlogin-rsh-enabled",
+   "name": "Berkeley r-Services (rlogin / rsh) Enabled - Host-Based Trust Authentication and Cleartext Session",
+   "category": "protocol",
+   "severity": "HIGH",
+   "cvss_v2_score": 7.5,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:P/I:P/A:P",
+   "cvss_v3_score": 8.1,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-287",
+   "summary": "The remote host is running one or more of the legacy Berkeley remote-access services: rlogin (TCP/513) or rsh / rshd (TCP/514). These services authenticate callers by IP address and claimed username using the host-based trust files /etc/hosts.equiv and ~/.rhosts, and they carry the entire session - including any password fallback, the commands issued and all returned data - in cleartext with no integrity protection. They have been formally deprecated for over two decades and are superseded by SSH.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running a legacy Berkeley r-service:\n\n  {port}  open  {service}  {version}\n\nrlogin (513/tcp) and rsh (514/tcp) grant access on the basis of the source IP address and the claimed user name when an entry exists in /etc/hosts.equiv or in the target user's ~/.rhosts file. No cryptographic authentication of the client is performed and the session is not encrypted.",
+   "impact": "An attacker who can spoof or occupy a trusted source address - or who compromises any single host listed in /etc/hosts.equiv or a ~/.rhosts file - obtains an interactive shell or arbitrary command execution on this system without presenting a password. A '+' entry in either file trusts every host on the network. Where password fallback is used instead, the credential is transmitted in cleartext and can be captured by anyone with access to the intervening network path. Because r-service trust relationships are usually configured symmetrically between peers, a single compromised UNIX host commonly yields the entire trusted cluster.",
+   "solution": "Disable the r-services entirely and use OpenSSH instead. On AIX, comment out or remove the login, shell, exec, klogin and kshell entries from /etc/inetd.conf and refresh the inetd subsystem (refresh -s inetd), or remove the corresponding services from /etc/services. Delete all /etc/hosts.equiv and ~/.rhosts files. Where automated host-to-host command execution is required, replace it with SSH public-key authentication restricted by a forced command and from= source restrictions. Block TCP/512, 513 and 514 at the host and network firewall.",
+   "solution_type": "Mitigation",
+   "affected": "UNIX and AIX systems running rlogind and rshd from inetd. Predominantly the IBM AIX estate in this environment: ten of the eleven affected ports are 513/tcp on hosts that also present an AIX telnetd banner. The eleventh (514/tcp on 198.51.100.10) returned no version banner and carries no AIX indicator, so its platform is not established by this scan.",
+   "detection_reliability": "514/tcp is also the port rsyslog uses for TCP syslog, which is a great deal more common on current infrastructure than rsh. On this evidence the finding is that an unidentified service listens on 514/tcp, not that rsh is enabled.Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "The Berkeley r-commands predate any realistic threat model for IP networks: their security depends entirely on the assumption that a source IP address cannot be forged and that every trusted host remains uncompromised. Both assumptions fail on a modern switched enterprise network. The rating of CVSS v2 7.5 (AV:N/AC:L/Au:N/C:P/I:P/A:P) follows the long-established vendor plugin rating for rlogin and rsh service detection and reflects the authentication-bypass property, not merely the lack of encryption - this is why it is scored materially higher than the plain cleartext-login findings elsewhere in this report. DETECTION CAVEAT: nmap reported the service table name for these ports without recovering a version banner (for 513/tcp it printed only 'login'), which means the port was open but did not respond to the version probes. The service identification is therefore inferred from the port number and should be confirmed on the host during remediation.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc1282",
+    "https://www.tenable.com/plugins/nessus/10205",
+    "https://cwe.mitre.org/data/definitions/287.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where EITHER (port == 513 AND service == 'login') OR (port == 514 AND service in {'shell', 'shell?'}). Do NOT match service == 'tcpwrapped' on port 514 - a tcpwrapped result means nmap got a connection that closed without a banner and is not evidence of an rsh daemon. Render {service} as 'rlogin' for port 513 and 'rsh' for port 514. Expected matches: the first scope = 11 findings over 11 distinct hosts (10 x 513/tcp 'login', plus 1 x 514/tcp 'shell?' on 198.51.100.10, which is NOT one of the ten rlogin hosts); the second scope = 0 (the single 514/tcp in the second scope is 'tcpwrapped' and is excluded).",
+   "scoring_note": "Scored Low, not High. The High score for this entry assumes rsh is confirmed and usable; here the service was never identified, so scoring a cleartext-credential compromise on it would be scoring an assumption. Confirm what is listening -- `nc -v <host> 514`, or check the host's rsyslog configuration -- and if it is genuinely rsh or rlogin, this returns to High 7.5 and should be remediated as a priority."
+  },
+  {
+   "id": "telnet-cleartext-login",
+   "name": "Telnet Service Accepts Unencrypted Cleartext Logins",
+   "category": "protocol",
+   "severity": "MEDIUM",
+   "cvss_v2_score": 4.8,
+   "cvss_v2_vector": "AV:A/AC:L/Au:N/C:P/I:P/A:N",
+   "cvss_v3_score": 5.4,
+   "cvss_v3_vector": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-319",
+   "summary": "The remote host is running a Telnet server. Telnet provides no transport encryption: the user name, the password and every subsequent keystroke and screen of output are carried across the network as plaintext. Nmap positively fingerprinted the Telnet daemon from its banner. Telnet has been superseded by SSH for interactive administrative access and should not be reachable on a corporate network.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running a Telnet server:\n\n  {port}  open  {service}  {version}\n\nThe Telnet protocol transmits the authentication exchange and the whole session in cleartext. Any device on the network path - or any host that can be placed on that path through ARP or DNS manipulation - can recover the administrative credentials used on this service.",
+   "impact": "An attacker positioned on the same network segment, or able to reach a device on the path (a switch, a router, a hypervisor virtual switch, or a compromised workstation performing ARP cache poisoning), can passively capture the administrative user names and passwords used to log in to this system, and can read or actively modify the contents of the session. On AIX systems these are normally high-privilege operational accounts, so a single captured session can result in full administrative control of a production server and of any system that shares the same credential.",
+   "solution": "Disable the Telnet daemon and use SSH (OpenSSH) for all interactive administrative access. On AIX, comment out the telnet entry in /etc/inetd.conf and refresh the inetd subsystem with 'refresh -s inetd'. Verify that OpenSSH is installed, started at boot, and configured with protocol 2 only before removing Telnet access. Block TCP/23 inbound at the host and network firewall. Rotate every credential that has been used over Telnet, since those credentials must be assumed to have been exposed.",
+   "solution_type": "Mitigation",
+   "affected": "IBM AIX systems running telnetd from inetd, and any other host exposing a Telnet service.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "This is the classic cleartext-credential weakness. It is rated Medium rather than High because exploitation requires the attacker to already hold a position on the network path (hence Adjacent Network access vector) and yields partial confidentiality and integrity impact rather than direct system compromise - CVSS v2 AV:A/AC:L/Au:N/C:P/I:P/A:N = 4.8, the standard rating used by the Greenbone/OpenVAS 'Telnet Unencrypted Cleartext Login' check. In practice the realistic risk in a flat internal banking network is higher than the base score suggests, because the credentials exposed are administrative and are frequently reused across the AIX estate. The AIX telnetd banner also discloses the operating system to unauthenticated callers, assisting target selection.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc854",
+    "https://www.tenable.com/plugins/nessus/42263",
+    "https://cwe.mitre.org/data/definitions/319.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where service == 'telnet' exactly (no trailing '?'). Substitute the raw version string (e.g. 'AIX telnetd') into {version}. Expected matches: the first scope = 10 findings on 10 hosts, all 23/tcp 'AIX telnetd' (198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10); the second scope = 0."
+  },
+  {
+   "id": "ftp-cleartext-login",
+   "name": "FTP Service Accepts Unencrypted Cleartext Logins",
+   "category": "protocol",
+   "severity": "MEDIUM",
+   "cvss_v2_score": 4.8,
+   "cvss_v2_vector": "AV:A/AC:L/Au:N/C:P/I:P/A:N",
+   "cvss_v3_score": 6.5,
+   "cvss_v3_vector": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-319",
+   "summary": "The remote host is running an FTP service on the standard control port. Plain FTP carries the USER and PASS commands, and all subsequent file data, without any transport encryption. Unless the server mandates the AUTH TLS extension (FTPS) and refuses unprotected logins, every credential used against it is exposed to anyone with access to the network path.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running an FTP service:\n\n  {port}  open  {service}  {version}\n\nThe FTP control channel carries the USER and PASS commands in plaintext, and the data channel carries file contents in plaintext. The service was not observed to require AUTH TLS before accepting authentication.",
+   "impact": "An attacker with access to the network path can capture the credentials used by interactive users, by scheduled batch jobs and by file-transfer interfaces, and can read or tamper with the files in transit. In a banking environment FTP is frequently used to move clearing, settlement and reporting files between systems, so both the credentials and the file content itself are sensitive. Captured FTP credentials are commonly valid for other services on the same host, which extends the impact beyond the file transfer itself.",
+   "solution": "Retire plain FTP. Move interactive and automated transfers to SFTP (over SSH) or to FTPS with AUTH TLS enforced and unprotected logins refused. Where the FTP service cannot be removed immediately, configure it to require explicit TLS before accepting the PASS command, restrict it to a dedicated service account with no shell and no privileges outside its transfer directory, and restrict inbound access to the specific peer addresses that require it. Rotate all credentials that have been used over plain FTP.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts exposing an FTP control service on TCP/21 without enforced transport security. Observed on IBM AIX / HP-UX ftpd and on Microsoft ftpd (IIS FTP) in this environment.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "Scored using the standard cleartext-login rating (CVSS v2 AV:A/AC:L/Au:N/C:P/I:P/A:N = 4.8) as published by the Greenbone/OpenVAS 'FTP Unencrypted Cleartext Login' check: the attacker must hold a position on the network path, and the result is partial confidentiality and integrity loss rather than immediate system compromise. Note that the scan did not negotiate AUTH TLS against each server, so this finding reports that the service is reachable on the cleartext control port; hosts which do enforce AUTH TLS can be excluded during remediation validation. Note also that ten of the thirteen affected the first scope hosts - the large majority - return a banner identifying a very old ftpd generation ('HP-UX or AIX ftpd 4.2'), which should be reviewed against the vendor patch level separately from this configuration finding.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc959",
+    "https://datatracker.ietf.org/doc/html/rfc4217",
+    "https://www.tenable.com/plugins/nessus/34324"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where port == 21 AND service == 'ftp' EXACTLY. Do NOT match service == 'ftp?' - the single the first scope host with 'ftp?' (198.51.100.10) is a MyQ print server whose port 21 returned only '220 Ready!' and refused every FTP command, so it is not a confirmed FTP service and must be excluded. If the version field is empty, use the detection_reliability string 'Remote probe that does some analysis but which is not always fully reliable.' for that individual finding instead of the entry default. Expected matches: the first scope = 13 findings on 13 hosts (10 x version 'HP-UX or AIX ftpd 4.2' and 3 x version 'Microsoft ftpd'); the second scope = 2 findings (198.51.100.10, 198.51.100.10, both with an empty version field).",
+   "scoring_note": "Scored Low for this engagement. The service is confirmed -- nmap identified it as ftp without qualification -- but the anonymous login check did not succeed on it and no credential was observed crossing the link. What is established is that a cleartext protocol is reachable, not that anything was exposed through it. If the service is in active use with named accounts, the exposure is real and this returns to Medium; that depends on information this assessment does not have."
+  },
+  {
+   "id": "ftp-anonymous-login",
+   "name": "FTP Server Permits Anonymous Login",
+   "category": "configuration",
+   "severity": "MEDIUM",
+   "cvss_v2_score": 6.4,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:P/I:P/A:N",
+   "cvss_v3_score": 6.5,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-306",
+   "summary": "The FTP service on the remote host accepts the reserved user name 'anonymous' and grants a session. The scanner sent 'USER anonymous' followed by 'PASS anonymous' - no valid account credential - and the server returned a successful authentication response. Anonymous FTP exposes the content of the published directory tree to every party that can reach the service, and where the anonymous account has write permission it also allows arbitrary file upload.",
+   "detection_result_tpl": "An anonymous FTP login against {ip}:{port} succeeded. The scanner sent 'USER anonymous' followed by 'PASS anonymous' and the server returned a successful authentication response; no account credential was supplied.\n\nAny unauthenticated party able to reach {ip}:{port} can therefore log in to this FTP service and list and download the content it exposes.",
+   "impact": "Unauthenticated read access to whatever is published in the FTP root. In practice this directory frequently contains operational exports, log files, configuration backups, installer media and interface files that were never intended for general access. If the anonymous account also holds write permission - which was not tested - an attacker can stage malware, place content that is later executed by another process, or use the server as an anonymous distribution point, and can consume the file system until the volume fills.",
+   "solution": "Disable anonymous authentication on the FTP service. On Microsoft IIS FTP, disable the 'FTP Anonymous Authentication' provider for the site and require Basic or Windows authentication over an enforced TLS channel. Confirm that no other service depends on anonymous access before disabling it, and if a genuine anonymous distribution requirement exists, serve that content over HTTPS from a separate, isolated host instead. Review the current content of the FTP root for information that has already been exposed and treat anything sensitive found there as disclosed.",
+   "solution_type": "Mitigation",
+   "affected": "FTP services configured with anonymous authentication enabled. Observed on a Microsoft ftpd (IIS FTP) host in this environment.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "RFC 2577 explicitly warns against anonymous FTP that is not tightly constrained, and anonymous access is one of the first things commodity scanners and worms test for on a network. The rating of CVSS v2 6.4 (AV:N/AC:L/Au:N/C:P/I:P/A:N) reflects direct network-reachable, unauthenticated partial confidentiality and integrity loss with no prerequisite position on the network path - which is why it scores higher than the cleartext-login finding on the same port. The assessment confirmed anonymous LOGIN only: the directory listing was not retrieved and the writability of the anonymous directory was deliberately not tested, as an upload test would place content on a production server. The statement that the server accepts 'any password' is not made here - only the single pair USER anonymous / PASS anonymous was submitted. This host also appears under the cleartext FTP finding, which is expected - the two weaknesses are independent and both need remediation.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc2577",
+    "https://www.tenable.com/plugins/nessus/10079",
+    "https://cwe.mitre.org/data/definitions/306.html"
+   ],
+   "source_files": [
+    "nuclei.json",
+    "service-cves.txt"
+   ],
+   "detection_logic": "Read nuclei.json as JSONL. EMIT one finding per line where obj['template-id'] == 'ftp-anonymous-login'. Set {ip} = obj['ip'] and {port} = obj['port']. Deduplicate to one finding per (ip, port). Enrich {hostname} and {version} by looking the same ip up in the service-cves.txt parse (198.51.100.10 resolves to Avaya-IXMesg.corp.example with version 'Microsoft ftpd'). Expected matches: the first scope = 1 finding (198.51.100.10:21); the second scope = 0."
+  },
+  {
+   "id": "rexec-enabled",
+   "name": "rexec Service Enabled - Credentials Transmitted in Cleartext",
+   "category": "protocol",
+   "severity": "MEDIUM",
+   "cvss_v2_score": 4.8,
+   "cvss_v2_vector": "AV:A/AC:L/Au:N/C:P/I:P/A:N",
+   "cvss_v3_score": 5.4,
+   "cvss_v3_vector": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-319",
+   "summary": "The remote host runs rexecd, the legacy Berkeley remote execution daemon, on TCP/512. rexec accepts a user name, a password and a command to run, and transmits all three across the network as plaintext with no encryption and no integrity protection. Unlike rlogin and rsh it does require a password, but that password is exposed on every invocation. The service is obsolete and is superseded by SSH.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running the legacy rexec daemon:\n\n  {port}  open  {service}  {version}\n\nrexecd receives the user name, the password and the command to execute in plaintext on a single connection. Neither the credential nor the command output is protected in transit.",
+   "impact": "An attacker with access to the network path can capture the user name and password submitted to rexec and the output of every command executed through it. Because rexec is almost always driven by unattended batch jobs and operational scripts, the credential it carries is typically a long-lived service or administrative account whose password is rarely rotated, so a single captured invocation provides durable access to the host and to any other system sharing that credential.",
+   "solution": "Disable rexecd. On AIX, comment out the exec entry in /etc/inetd.conf and refresh the inetd subsystem with 'refresh -s inetd'. Replace any batch job that calls rexec with an SSH invocation using public-key authentication and a forced command. Block TCP/512 at the host and network firewall. Rotate any credential that has been used over rexec.",
+   "solution_type": "Mitigation",
+   "affected": "IBM AIX systems running rexecd from inetd, and any other UNIX host exposing the rexec service on TCP/512.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "rexec is reported separately from rlogin and rsh, and at a lower severity, because its weakness is different in kind: rexec does not honour the /etc/hosts.equiv and ~/.rhosts host-based trust mechanism and therefore does not provide the authentication-bypass property that justifies the 7.5 rating applied to rlogin and rsh. What it does provide is unconditional cleartext exposure of a credential, which is the standard 4.8 cleartext-login rating (AV:A/AC:L/Au:N/C:P/I:P/A:N). All three hosts found running rexec in this environment (198.51.100.10, 198.51.100.10 and 198.51.100.10) also run Telnet, plain FTP and rlogin on 513/tcp, and each additionally has 514/tcp open - although nmap reported 514 as 'tcpwrapped' on these hosts, so the presence of an rsh daemon behind it is an inference from the open port and is not confirmed by a banner. Taken together this indicates that the whole inetd configuration on the AIX estate predates the organisation's current hardening standard and should be reviewed as a single remediation item rather than service by service.",
+   "references": [
+    "https://man7.org/linux/man-pages/man3/rexec.3.html",
+    "https://www.tenable.com/plugins/nessus/10203",
+    "https://cwe.mitre.org/data/definitions/319.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where port == 512 AND service == 'exec'. Expected matches: the first scope = 3 findings on 3 hosts, all 512/tcp 'AIX rexecd' (198.51.100.10, 198.51.100.10, 198.51.100.10); the second scope = 0."
+  },
+  {
+   "id": "vnc-unencrypted-remote-control",
+   "name": "VNC Remote Desktop Service Exposed Without Transport Encryption",
+   "category": "protocol",
+   "severity": "MEDIUM",
+   "cvss_v2_score": 4.8,
+   "cvss_v2_vector": "AV:A/AC:L/Au:N/C:P/I:P/A:N",
+   "cvss_v3_score": 5.4,
+   "cvss_v3_vector": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-319",
+   "summary": "The remote host exposes a VNC (RFB) remote-control service, and in this case also the companion Java/HTTP viewer port. The base RFB protocol provides no transport encryption: after the initial challenge-response handshake the entire graphical session, including every keystroke typed by the operator, is transmitted in the clear. The RFB 'VNC Authentication' scheme itself uses a DES-based challenge-response over a password truncated to eight characters, which is not considered adequate protection for administrative access.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) exposes a VNC remote-control service:\n\n  {port}  open  {service}  {version}\n\nThe RFB session is not encrypted. The HTTP viewer port additionally discloses configuration detail about the VNC server to unauthenticated callers.",
+   "impact": "An attacker with access to the network path can observe the full desktop of the controlled system - including any application, console or credential store the operator opens - and can capture the keystrokes of the VNC session, which will include the passwords typed into that desktop. Where the service is a jump host used to administer other systems, this exposes the administrative credentials for those downstream systems as well. The associated HTTP viewer port discloses the configured user name and the RFB port to unauthenticated callers, which assists an attacker in targeting the service.",
+   "solution": "Do not expose VNC directly on the network. Restrict the VNC and viewer ports to the loopback interface and require operators to reach them through an SSH tunnel or the organisation's privileged-access gateway, or migrate to a remote-access product that provides authenticated TLS transport. Disable the HTTP/Java viewer port, which is not required for a native viewer. Enforce a strong, unique password on the VNC server (noting the eight-character truncation in the legacy authentication scheme) and restrict inbound access to the administrative source ranges only.",
+   "solution_type": "Mitigation",
+   "affected": "VNC / RFB servers exposing the protocol without a TLS or SSH transport wrapper. Observed here as TightVNC with RFB protocol 3.8 and the companion HTTP viewer port.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "RFB 3.8 with standard VNC Authentication encrypts only the 16-byte challenge response; everything after the handshake - framebuffer updates and client input events - travels as cleartext, which is why this is a cleartext-exposure finding rather than a weak-cipher finding. It is rated at the standard 4.8 cleartext rating (AV:A/AC:L/Au:N/C:P/I:P/A:N) because an attacker must first be positioned on the network path. The banner on the viewer port disclosed a configured user name containing the string 'jump', indicating the host is used as an administrative jump station; in that role the practical consequence of a captured session is considerably greater than the base score conveys, and remediation should be prioritised accordingly. The user name recovered from the banner is an account identifier only - no password was disclosed or captured.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc6143",
+    "https://www.tenable.com/plugins/nessus/10342",
+    "https://cwe.mitre.org/data/definitions/319.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where service in {'vnc', 'vnc-http'}. Render each matched port on its own row. Expected matches: the first scope = 2 findings on 1 host, 198.51.100.10 (5900/tcp 'vnc' version 'VNC (protocol 3.8)' and 5800/tcp 'vnc-http' version 'TightVNC (user: HOST-10; VNC TCP port: 5900)'); the second scope = 0. Report the host count as 1."
+  },
+  {
+   "id": "legacy-simple-tcp-services",
+   "name": "Legacy Simple TCP/IP Services Enabled (echo, discard, daytime, qotd, chargen, time)",
+   "category": "configuration",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:N/I:N/A:P",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L",
+   "cve": "NOCVE",
+   "cwe": "CWE-400",
+   "summary": "The remote host has one or more of the obsolete 'simple TCP/IP services' enabled: echo (7), discard (9), daytime (13), qotd (17), chargen (19) or time (37). These diagnostic services date from the early ARPANET era, serve no purpose in a modern environment, and are normally disabled by default on current platforms. Two of them - echo and chargen - generate traffic in response to any input and can be abused to consume host and network resources.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) has obsolete simple TCP/IP services enabled:\n\n{detail}\n\nThese services have no operational purpose and represent unnecessary listening attack surface.",
+   "impact": "Directly, these services leak low-value information (host time, and on Windows the localised qotd/daytime strings that help identify the platform and locale) and needlessly enlarge the listening attack surface that must be patched and monitored. The echo and chargen services can be driven to consume CPU and network bandwidth: a request that elicits a continuous character stream from chargen, or a looped echo/chargen pair between two hosts, degrades availability of the host and of the segment. Where these services are also reachable over UDP they become usable as spoofed reflection and amplification sources in denial-of-service attacks against third parties.",
+   "solution": "Disable the simple TCP/IP services. On Windows, remove the 'Simple TCPIP Services (SimpTCP)' optional feature and confirm the service is stopped and set to Disabled. On AIX and other UNIX platforms, comment out the echo, discard, daytime, chargen, qotd and time entries in /etc/inetd.conf (both the tcp and the udp lines) and refresh the inetd subsystem. Block TCP and UDP ports 7, 9, 13, 17, 19 and 37 at the host and network firewall.",
+   "solution_type": "Mitigation",
+   "affected": "Windows hosts with the Simple TCPIP Services feature installed, and UNIX/AIX hosts with the corresponding inetd entries enabled.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "These services are a well-known hardening failure and appear on every mainstream benchmark (CIS, DISA STIG, vendor hardening guides) as items that must be disabled. The classic denial-of-service issue in which UDP echo and chargen are looped against each other is catalogued as CVE-1999-0103; that entry describes the UDP variant, whereas the services observed here were detected on TCP, so this finding is reported without a CVE and rated on the configuration weakness itself. The base rating of CVSS v2 2.6 (AV:N/AC:H/Au:N/C:N/I:N/A:P) reflects a partial availability impact that requires specific conditions to realise. The value of this finding is not the score: it is that a host still running chargen and qotd almost certainly has never had a hardening baseline applied at all, so it should trigger a full configuration review of that system.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc864",
+    "https://datatracker.ietf.org/doc/html/rfc862",
+    "https://nvd.nist.gov/vuln/detail/CVE-1999-0103"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. Collect, per host, every (port, service, version) where port in {7, 9, 13, 17, 19, 37} AND service != 'tcpwrapped'. EMIT ONE finding per host that has at least one such port, with {detail} rendered as one indented line per matched port in the form '  <port>/<proto>  open  <service>  <version>'. Set {port} to the comma-joined list of matched ports. Expected matches: the first scope = 14 hosts. Thirteen of them expose exactly 13/tcp 'daytime' plus 37/tcp 'time (32 bits)' (198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10); the fourteenth, 198.51.100.10 (RCM-APP.corp.example), exposes the full Windows set 7/echo, 9/discard?, 13/daytime 'Microsoft Windows USA daytime', 17/qotd 'Windows qotd (English)' and 19/chargen. the second scope = 0."
+  },
+  {
+   "id": "kerberized-r-services-enabled",
+   "name": "Kerberised Berkeley r-Services (klogin / kshell) Enabled",
+   "category": "configuration",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-477",
+   "summary": "The remote host exposes the Kerberised variants of the Berkeley remote-access services: klogin on TCP/543 and kshell on TCP/544. Unlike plain rlogin and rsh these use Kerberos tickets rather than host-based trust files, so they are not a cleartext-credential exposure. They are nevertheless obsolete, are not part of any current remote-administration standard, and represent listening services that must be patched and monitored for no operational benefit where SSH is already available.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) exposes the Kerberised r-service ports:\n\n  {port}  open  {service}  {version}\n\nThese are legacy remote-access daemons enabled through inetd. They are obsolete and are superseded by SSH.",
+   "impact": "Unnecessary listening attack surface on production systems. The services confirm to an unauthenticated caller that the host participates in a Kerberos realm, which assists reconnaissance. Depending on configuration, kshell (which derives from rshd) may fall back to non-Kerberos behaviour, in which case the host-based trust weaknesses described in the rlogin/rsh finding also apply - this was not tested, and should be verified on the host during remediation.",
+   "solution": "Disable klogin and kshell unless there is a documented operational requirement for Kerberised r-commands. On AIX, comment out the klogin and kshell entries in /etc/inetd.conf and refresh the inetd subsystem with 'refresh -s inetd'. Use OpenSSH with Kerberos/GSSAPI authentication instead if single sign-on for administrative access is the requirement. Block TCP/543 and TCP/544 at the host and network firewall.",
+   "solution_type": "Mitigation",
+   "affected": "IBM AIX systems running the Kerberised rlogind and rshd variants from inetd.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "This finding is reported separately from the plain rlogin/rsh finding, and at LOW rather than HIGH, precisely because it must NOT be described as a cleartext or authentication-bypass weakness - klogin and kshell authenticate with Kerberos tickets and, when correctly configured, can encrypt the session. Reporting them accurately as an obsolete-service and unnecessary-attack-surface item preserves the credibility of the higher-rated cleartext findings on the same hosts. The rating of CVSS v2 2.6 (AV:N/AC:H/Au:N/C:P/I:N/A:N) reflects minor information disclosure under restrictive conditions. Every host carrying these ports in this environment also carries Telnet, plain FTP and rlogin, so the practical remediation is a single inetd configuration review per host.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc1282",
+    "https://web.mit.edu/kerberos/krb5-latest/doc/user/user_commands/index.html",
+    "https://cwe.mitre.org/data/definitions/477.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where (port == 543 AND service in {'klogin', 'klogin?'}) OR (port == 544 AND service in {'kshell', 'kshell?'}). Expected matches: the first scope = 14 findings over 7 distinct hosts (each host exposes both 543/tcp 'klogin?' with an empty version and 544/tcp 'kshell' version 'AIX (kerberized?) rshd'); the second scope = 0. Report the host count as 7."
+  },
+  {
+   "id": "ldap-cleartext-port-exposed",
+   "name": "Directory Service Reachable on the Cleartext LDAP Port (389 / 3268)",
+   "category": "protocol",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-319",
+   "summary": "The host is an Active Directory domain controller that answers on the unencrypted LDAP port (TCP/389) and, where it is a global catalogue server, on the unencrypted global catalogue port (TCP/3268). LDAP on these ports is plaintext unless the client negotiates StartTLS or the server is configured to require LDAP signing and channel binding. A client that performs a simple bind over an unprotected connection transmits the bind DN and password in the clear.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) answers LDAP on the cleartext port:\n\n  {port}  open  {service}  {version}\n\nThe directory is reachable on the unencrypted LDAP port. Whether unsigned simple binds are actually accepted depends on the server's LDAP signing policy, which was not determined by this scan.",
+   "impact": "If the domain controller does not require LDAP signing, applications and appliances that perform a simple bind (many network devices, printers, scanners, VPN gateways and line-of-business applications do so by default) expose the bind account's password in cleartext to anyone on the network path. Those bind accounts are frequently privileged directory service accounts. The same lack of signing and channel binding also enables LDAP relay attacks, in which an attacker coerces authentication from a host and relays it to the directory to read or modify objects. Even without a bind, anonymous or authenticated LDAP queries against the cleartext port disclose directory structure, user and group membership, and service principal names.",
+   "solution": "Require LDAP signing and LDAP channel binding on all domain controllers (Group Policy: Domain controller: LDAP server signing requirements = Require signing; Domain controller: LDAP server channel binding token requirements = Always). Before enforcing, audit the directory's LDAP interface logs (event IDs 2886, 2887 and 2889) to identify every client still performing an unsigned simple bind, and reconfigure those clients to use LDAPS on port 636 / 3269 or StartTLS on 389. Ensure the domain controllers hold valid server certificates from the enterprise PKI. Restrict directory ports to the networks that legitimately require them.",
+   "solution_type": "Mitigation",
+   "affected": "Microsoft Active Directory domain controllers exposing TCP/389 and TCP/3268.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "This finding is rated LOW deliberately. Port 389 being open is normal and necessary for an Active Directory domain controller, and its mere presence is not a vulnerability - what matters is whether the server permits unsigned, unencrypted simple binds. This assessment fingerprinted the LDAP service and read its naming context from the banner but did NOT attempt a simple bind and did NOT query the LDAP signing policy, so the finding is reported as an exposure requiring configuration verification rather than as a confirmed cleartext-credential weakness. Raising it above LOW without that verification would not be defensible. Whether the secure alternative is actually available has to be checked per host: LDAPS requires a server certificate, and a directory service that presents none cannot offer it however the clients are configured. Confirm that port 636 answers and that a valid certificate is installed before planning any client-side migration. Microsoft has repeatedly signalled its intent to make signing and channel binding the default, so this work is required regardless.",
+   "references": [
+    "https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/enable-ldap-signing-in-windows-server",
+    "https://datatracker.ietf.org/doc/html/rfc4513",
+    "https://cwe.mitre.org/data/definitions/319.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where port in {389, 3268} AND service == 'ldap' EXACTLY (do not match 'ldapssl?', 'globalcatLDAPssl?', 'ssl/ldap' or 'globalcatLDAP?'). Note that port 7001/7002 also carries service 'ldap' on WebLogic hosts in the first scope - the port filter excludes it, which is correct, as that is a T3/WebLogic listener and not a directory service. Expected matches: the first scope = 10 findings over 5 distinct hosts (389 and 3268 on each of DC-02 198.51.100.10, DC-03 198.51.100.10, DC-01 198.51.100.10 for domain corp.example, plus two partner.example controllers); the second scope = 7 findings over 4 distinct hosts (domains dir-c.example, dir-a.example and dir-b.example.com). Report host counts as 5 and 4."
+  },
+  {
+   "id": "x11-server-listening-tcp",
+   "name": "X11 Display Server Listening on a TCP Port",
+   "category": "configuration",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-16",
+   "summary": "The remote host has an X11 display server listening on one or more of the X display TCP ports (6000 and upwards, one per display). Modern X servers disable TCP listening by default precisely because the X protocol carries no encryption and, when its access control is not configured, grants any connecting client the ability to read the screen and inject input. The X protocol itself is unencrypted regardless of the access-control mechanism in use.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) has an X11 display server listening on TCP:\n\n{detail}\n\nThe X server is accepting TCP connections. Its access-control configuration (xhost list or MIT-MAGIC-COOKIE) was not determined by this scan.",
+   "impact": "If X access control is disabled (an 'xhost +' configuration) or the magic cookie is recoverable, any party that can reach the display port can capture the framebuffer, log every keystroke typed at the console, and inject synthetic keyboard and mouse events into the running session. On an administrative jump host that yields the credentials and the session state of everything the operator is working on. Even where access control is correctly configured, the X protocol carries the session in cleartext, so an attacker on the network path can read it.",
+   "solution": "Stop the X server from listening on TCP. On most platforms this is the '-nolisten tcp' server argument, which is the default on current distributions; set it in the display manager configuration and restart the display manager. Where remote X is genuinely required, tunnel it over SSH X11 forwarding ('ssh -X') and leave the TCP listener disabled. Verify the access-control configuration on each host (xhost with no arguments should not report 'access control disabled'), and block TCP 6000-6063 at the host and network firewall.",
+   "solution_type": "Mitigation",
+   "affected": "UNIX and Linux hosts running an X11 display server with the TCP listener enabled.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "Scored LOW and worded conservatively for a specific reason: nmap identified these ports by the X11 display-number convention and marked the result as unconfirmed (the service token carries a trailing '?'), and no attempt was made to open an X connection or to test whether access control is disabled. A confirmed 'xhost +' would be a far more serious finding - remote keystroke capture and input injection - and remediation should begin by checking exactly that on each host. One of the two hosts involved carries seven consecutive display ports, which indicates a multi-session X terminal or a terminal-server style deployment, and the other resolves to a name indicating a network administration jump host; both are high-value targets where the X TCP listener should simply be disabled.",
+   "references": [
+    "https://www.x.org/releases/current/doc/man/man7/Xsecurity.7.xhtml",
+    "https://www.tenable.com/plugins/nessus/10407",
+    "https://cwe.mitre.org/data/definitions/16.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. Collect, per host, every (port, service) where the service token starts with the literal 'X11' (this covers 'X11?', 'X11:1?', 'X11:2?' and so on). EMIT ONE finding per host, with {detail} rendered as one indented line per matched port and {port} set to the comma-joined port list. Expected matches: the first scope = 2 hosts - 198.51.100.10 (Netowrk-Jump.corp.example) on 6000 and 6001, and 198.51.100.10 on 6001 through 6007. the second scope = 0."
+  },
+  {
+   "id": "snmp-tcp-port-exposed",
+   "name": "SNMP Agent Port Reachable (TCP/161)",
+   "category": "configuration",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-16",
+   "summary": "The remote host accepts TCP connections on port 161, the SNMP agent port. SNMP is normally carried over UDP, so an agent additionally bound to TCP indicates a management agent configured to accept both transports. The scanner could not fingerprint the responding service, so the SNMP version in use and the community strings accepted were not determined by this check.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) has the SNMP agent port open on TCP:\n\n  {port}  open  {service}\n\nThe service did not return a recognisable banner, so the SNMP version and the accepted community strings could not be determined remotely.",
+   "impact": "An SNMP agent exposes the device management information base. If the agent is running SNMPv1 or SNMPv2c, the community string is the only authenticator and it crosses the network in cleartext, so anyone on the network path can recover it and then read - or, with a read-write community, alter - the device configuration. The management plane of a host or appliance is therefore reachable from the data network. Because this agent's version and community configuration were not determined, this is reported as an exposure requiring verification rather than as a confirmed weakness.",
+   "solution": "Determine whether SNMP is required on each host. Where it is not, disable the SNMP agent. Where it is required, move to SNMPv3 with authPriv (SHA authentication, AES privacy) and unique per-device credentials, remove any SNMPv1/v2c community strings, and bind the agent to the management interface only. Restrict TCP/161 and UDP/161 with host and network access lists so that only the authorised monitoring platform can reach the agents. Verify each host in this finding against the separate SNMPv1 default-community finding in this report.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts with an SNMP agent bound to TCP/161 in addition to, or instead of, the conventional UDP/161.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "This is deliberately a separate, lower-rated finding from the confirmed SNMPv1 default-community issue elsewhere in this report, and it applies to a DIFFERENT set of hosts - the two must not be merged or deduplicated against each other. Here nmap recorded the port as open but returned an unconfirmed service identification (trailing '?'), which means the agent did not answer the version probes on TCP; the identification rests on the port number. The correct remediation action is an authenticated or on-host check of the SNMP configuration of each listed system. The presence of TCP/161 alongside a confirmed default community elsewhere in the same estate suggests SNMP is deployed without a consistent hardening standard, and the whole SNMP deployment should be reviewed as one item.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc3411",
+    "https://www.cisa.gov/news-events/news/securing-network-infrastructure-devices",
+    "https://cwe.mitre.org/data/definitions/16.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where port == 161 AND state is 'open' AND service in {'snmp', 'snmp?'}. IMPORTANT: the regex must require the literal token 'open' - the first scope contains four lines of the form '161/tcp closed snmp' which must NOT match. Expected matches: the first scope = 0 (all four occurrences are 'closed'); the second scope = 5 findings on 5 hosts (198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10), all with service 'snmp?' and an empty version field."
+  },
+  {
+   "id": "printer-raw-and-lpd-services-exposed",
+   "name": "Unauthenticated Printer Services Exposed (LPD 515 and Raw JetDirect 9100-9103)",
+   "category": "configuration",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "CWE-306",
+   "summary": "The remote device exposes legacy printing services: the Line Printer Daemon protocol on TCP/515 and/or the raw 'JetDirect' print port on TCP/9100 and the adjacent ports 9101-9103. Neither protocol authenticates the client. Anything written to the raw port is passed directly to the printer's page description language interpreter, which on most devices accepts PostScript and PJL control commands as well as print data.",
+   "detection_result_tpl": "The remote device {ip} ({hostname}) exposes unauthenticated print services:\n\n{detail}\n\nThe LPD and raw print ports accept jobs from any host that can reach them, with no authentication.",
+   "impact": "Any unauthenticated party on the network can submit print jobs, which permits printing at the organisation's expense and physical delivery of arbitrary content to an office floor. More significantly, the raw port passes PJL and PostScript control commands straight to the device interpreter, which on many models allows an attacker to read and write the printer's non-volatile memory and file system, change the device configuration, reset it to factory defaults, capture or retrieve spooled documents that have already been printed, or render the device inoperable. Printers frequently hold cached documents and stored directory or SMB credentials used for scan-to-folder and scan-to-email functions.",
+   "solution": "Restrict access to printing services to the print servers and client subnets that require them, using the device's own IP access-control list and network segmentation. Disable the raw port on devices where printing is brokered through a print server, and disable LPD where it is not required. Set an administrative password on every device's management interface, disable unused management protocols (Telnet, plain HTTP, SNMPv1), and apply the vendor's current firmware. Place printers in a dedicated VLAN that cannot be reached from general user networks except through the print server.",
+   "solution_type": "Mitigation",
+   "affected": "Network printers, multifunction devices and print servers exposing LPD (TCP/515) and raw JetDirect print ports (TCP/9100-9103).",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "Printing protocols predate network authentication entirely: LPD and the raw port were designed for a trusted LAN and neither has any concept of a credential. The reason this matters beyond nuisance printing is that multifunction devices are full network hosts with storage, a web server and stored credentials, and they are rarely included in patch and configuration management. Rated LOW here because the scan confirmed only that the ports are open and answering - no PJL or PostScript command was issued, and no attempt was made to read device memory, so the confirmed impact is limited to unauthenticated job submission and minor information disclosure. The service identification carries a trailing '?', meaning the device did not return a recognisable banner; identification rests on the port number and on the corroborating services observed on the same hosts.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc1179",
+    "http://hacking-printers.net/wiki/index.php/Main_Page",
+    "https://cwe.mitre.org/data/definitions/306.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. Collect, per host, every (port, service) where (port == 515 AND service in {'printer', 'printer?', 'lpd', 'lpd?'}) OR (port in {9100, 9101, 9102, 9103} AND service in {'jetdirect', 'jetdirect?'}). EMIT ONE finding per host, {detail} rendered as one indented line per matched port, {port} set to the comma-joined port list. Expected matches: the first scope = 3 hosts - 198.51.100.10 (9101), 198.51.100.10 (515 + 9101) and 198.51.100.10 (515 + 9101; this is the MyQ print server, which is also the host deliberately excluded from the FTP cleartext finding). the second scope = 2 hosts - 198.51.100.10 (515) and 198.51.100.10 (9101 + 9102 + 9103)."
+  },
+  {
+   "id": "smux-legacy-snmp-multiplexing-exposed",
+   "name": "SMUX SNMP Multiplexing Port Exposed (TCP/199)",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The remote host has TCP/199 open, the port assigned to SMUX, the SNMP Multiplexing protocol. SMUX is the historic mechanism by which a subagent registers a portion of the MIB tree with the main SNMP daemon; it is the default on older AIX and commercial UNIX SNMP stacks and has been superseded by AgentX (RFC 2741). Its presence indicates an SNMP management agent is running on the host.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) has the SMUX multiplexing port open:\n\n  {port}  open  {service}\n\nSMUX is the legacy SNMP subagent registration protocol. Its presence indicates a running SNMP agent on this host.",
+   "impact": "Informational. The open port confirms that an SNMP management agent is running on the host and that its subagent registration channel is reachable from the scanning network rather than restricted to the loopback interface. SMUX peers authenticate with a plaintext password that is configured in the SNMP daemon's configuration file; where that value is left at a default, a party able to reach the port could register a subagent and influence the portion of the MIB it serves. This was not tested.",
+   "solution": "Bind the SMUX listener to the loopback interface, or disable SMUX if no subagent requires it (on AIX this is controlled through /etc/snmpd.conf or /etc/snmpdv3.conf). Migrate any subagent that still depends on SMUX to AgentX. Block TCP/199 at the host and network firewall, and review the SNMP configuration on each of these hosts as part of the wider SNMP hardening item in this report.",
+   "solution_type": "Mitigation",
+   "affected": "UNIX and AIX hosts running an SNMP daemon with the SMUX subagent listener bound to a network-reachable interface.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "Reported at 0.0 (log level) because the evidence supports only one statement: the port is open and an SNMP agent is therefore present. nmap marked the identification unconfirmed (trailing '?'), meaning the service did not answer the version probes, and no SMUX registration was attempted. The value of this entry in the report is that it identifies, cheaply and reliably, the 24 hosts in the first scope whose SNMP configuration needs an on-host review - a set that the remote SNMP checks alone would have missed, because none of these hosts answered on TCP/161.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc1227",
+    "https://datatracker.ietf.org/doc/html/rfc2741"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where port == 199 AND service in {'smux', 'smux?'}. Expected matches: the first scope = 24 findings on 24 hosts, all 199/tcp 'smux?' with an empty version field; the second scope = 0."
+  },
+  {
+   "id": "rpcbind-portmapper-exposed",
+   "name": "ONC RPC Portmapper / rpcbind Reachable",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The remote host runs the ONC RPC portmapper (rpcbind) on TCP/111. rpcbind answers unauthenticated queries that enumerate every RPC program registered on the host together with the port each one listens on - typically NFS, mountd, statd, nlockmgr and any vendor or application RPC service. Nmap recovered the supported rpcbind protocol versions from the service.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running the ONC RPC portmapper:\n\n  {port}  open  {service}  {version}\n\nrpcbind answers unauthenticated DUMP requests that list every registered RPC program and the port it listens on.",
+   "impact": "Informational. An unauthenticated caller can enumerate the RPC services running on the host and the dynamic ports they occupy, which removes the need to port-scan and directly identifies file-sharing and lock-management services worth attacking. rpcbind has also historically been abused as a reflection and amplification source in denial-of-service attacks against third parties, and older rpcbind versions have been affected by memory-consumption denial-of-service defects. Whether any such defect applies here depends on the specific vendor build and patch level, which is assessed separately in the patch-level section of this report.",
+   "solution": "Disable rpcbind on any host that does not serve or consume ONC RPC services - on most modern systems nothing does, and the NFS client can be configured to use NFSv4, which does not require the portmapper. Where RPC services are required, restrict TCP and UDP port 111 (and the dynamic RPC port range) with host firewall rules and network access lists so that only the specific NFS clients and servers that need them can connect. Prefer NFSv4 with Kerberos (sec=krb5p) over the legacy NFSv2/v3 plus portmapper model.",
+   "solution_type": "Mitigation",
+   "affected": "UNIX, Linux and AIX hosts running rpcbind / portmap on TCP and UDP port 111.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "Rated at 0.0 (log level) and reported as informational because the open portmapper by itself causes no confidentiality, integrity or availability loss - it is reconnaissance value and an enabler, not a vulnerability. It is included in this report because it is the reliable indicator of which hosts still run the legacy ONC RPC stack, and because those hosts should be reviewed together with the NFS finding. Note that the first scope additionally shows 24 hosts carrying RPC helper services (status, nlockmgr and nsm_addrand) on high ports registered through this portmapper, which is consistent with an active NFSv2/v3 deployment rather than a vestigial one.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc1833",
+    "https://www.tenable.com/plugins/nessus/11111",
+    "https://nvd.nist.gov/vuln/detail/CVE-2015-7236"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where service == 'rpcbind'. Expected matches: the first scope = 33 findings on 33 hosts (version string '2-4 (RPC #100000)'); the second scope = 8 findings on 8 hosts (most with version '2-4 (RPC #100000)', a few with an empty version field - for those, use the detection_reliability string 'Remote probe that does some analysis but which is not always fully reliable.' for that individual finding)."
+  },
+  {
+   "id": "nfs-service-exposed",
+   "name": "NFS File Sharing Service Reachable",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The remote host is running an NFS server, together with the supporting mountd and lock-manager RPC services in most cases. The protocol versions advertised by the service were recovered from the RPC program registration. NFSv2 and NFSv3 have no user authentication of their own: access is granted on the basis of the client's IP address as listed in the export table, and the user identity is asserted by the client in the form of a numeric UID that the server trusts.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running an NFS server:\n\n  {port}  open  {service}  {version}\n\nThe NFS export list was NOT enumerated during this assessment. The access control applied to these exports requires verification on the host.",
+   "impact": "Informational as reported, pending verification. If any export is published to a wide network range (for example '*' or a whole subnet) and the server does not use root_squash and Kerberos, then any host on that range can mount the file system, and any user with local root on a client machine can assume any UID and read or modify every file in the export. On a banking estate NFS exports commonly carry application binaries, batch input and output files, and database dumps. Conversely, if the exports are tightly scoped to named clients, the exposure is limited.",
+   "solution": "Enumerate the export table on each server (showmount -e, or review /etc/exports and /etc/filesystems) and confirm that every export is restricted to the specific client addresses that require it. Remove any wildcard or subnet-wide export. Apply root_squash (and all_squash where appropriate) to every export, and mount read-only wherever write access is not needed. Where the platform supports it, move to NFSv4 with Kerberos security (sec=krb5p), which authenticates and encrypts. Restrict TCP/UDP 2049 and the mountd and lock-manager ports with host firewall rules and network access lists.",
+   "solution_type": "Mitigation",
+   "affected": "UNIX, Linux, AIX and NAS appliances exporting file systems over NFS.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "This entry is deliberately reported at 0.0 (log level) rather than as a High finding. An exposed NFS server with a wildcard export is genuinely a High-severity issue, but this assessment established only that the service is listening and which protocol versions it registered - the scan did not issue a MOUNT DUMP or an EXPORT enquiry, so no statement about the actual access control can be made from the evidence collected. Rating it higher would not be defensible from this data. The recommended next step is an explicit export enumeration against each listed host; where a wide export is found, that host should be re-rated as a High finding at that point. Note that the second scope includes NAS appliances (Synology DSM) among the NFS servers, which typically combine NFS with the iSCSI targets reported separately.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc1813",
+    "https://datatracker.ietf.org/doc/html/rfc7530",
+    "https://www.tenable.com/plugins/nessus/11356"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where service in {'nfs', 'nfs?'}. In the detection result block for that finding, ALWAYS append every (port, service, version) on the SAME host where service in {'mountd', 'mountd?', 'nlockmgr', 'status'}, sorted by port ascending, one indented line each, under the literal heading 'Supporting RPC services registered on this host:'; if there are none, omit the heading. Do NOT emit separate findings for those supporting services. Expected matches: the first scope = 4 findings on 4 hosts, all 2049/tcp 'nfs' version '2-4 (RPC #100003)' (198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10); the second scope = 5 findings on 5 hosts (198.51.100.10 '3 (RPC #100003)', 198.51.100.10 '2-4 (RPC #100003)', 198.51.100.10 '2-3 (RPC #100003)', 198.51.100.10 '3 (RPC #100003)', and 198.51.100.10 as a bare 'nfs?' with an empty version field - for that one use the detection_reliability string 'Remote probe that does some analysis but which is not always fully reliable.')."
+  },
+  {
+   "id": "iscsi-target-exposed",
+   "name": "iSCSI Block Storage Target Reachable from the General Network",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The remote host exposes an iSCSI target on the standard iSCSI port (TCP/3260) or on an adjacent target port. iSCSI presents raw block devices over TCP/IP. The protocol's only authentication mechanism is CHAP, which is optional and is frequently left disabled on NAS appliances because the storage network is assumed to be physically separate. Where iSCSI is reachable from a general-purpose network segment, that assumption does not hold.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) exposes an iSCSI target:\n\n  {port}  open  {service}  {version}\n\nWhether the target requires CHAP authentication, and whether initiator access is restricted by IQN or address, was NOT determined by this assessment.",
+   "impact": "Informational as reported, pending verification. If the target permits discovery and login without CHAP, any host that can reach the port can attach the exported LUN as a local block device and read or write the file system on it directly, bypassing every file-level permission and audit control enforced by the operating system that normally owns that volume. Concurrent attachment of a LUN already mounted by another initiator can also corrupt the file system. The practical exposure depends entirely on the target's authentication and initiator-restriction configuration, which requires on-appliance verification.",
+   "solution": "Confirm on each appliance that CHAP authentication is enabled for both discovery and normal sessions, and that each target restricts access to the specific initiator IQNs and source addresses that legitimately use it. Move iSCSI traffic onto a dedicated storage VLAN that is not routable from user or general server networks. Where the appliance supports it, enable mutual CHAP and IPsec for the storage transport.",
+   "solution_type": "Mitigation",
+   "affected": "NAS appliances and servers exposing iSCSI targets on TCP/3260 and adjacent target ports. Observed here on Synology DSM appliances (including DSM Snapshot Replication iSCSI LUNs).",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "Reported at 0.0 (log level) because the scan confirmed only that the target port is open and, on most of the the second scope hosts, recovered a product banner - it did not attempt an iSCSI discovery session, so no statement can be made about whether CHAP is enforced. An unauthenticated iSCSI target reachable from a user network would be a serious finding (direct block-level access to a storage volume), so this entry should be treated as a verification action rather than as a closed item. Five of the six the second scope targets are Synology DSM appliances identified from the banner; of those, 198.51.100.10 also exposes NFS and 198.51.100.10 and 198.51.100.10 also expose AFP, so the affected set is a mix of storage appliances publishing block and file protocols together on a routed segment rather than a uniform cluster.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc7143",
+    "https://datatracker.ietf.org/doc/html/rfc3723"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where service in {'iscsi', 'iscsi?'}. Expected matches: the first scope = 1 finding on 1 host (198.51.100.10, RCM-APP.corp.example, 3260/tcp 'iscsi?' with an empty version field - use the less-reliable detection_reliability string for this one). the second scope = 7 findings over 6 distinct hosts: 3261/tcp 'Synology DSM Snapshot Replication iSCSI LUN' on five hosts, 3260/tcp 'Synology DSM iSCSI' on one, and 3260/tcp 'iscsi?' on one. Report host counts as 1 and 6."
+  },
+  {
+   "id": "afp-file-sharing-exposed",
+   "name": "Apple Filing Protocol (AFP) File Sharing Service Exposed",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The remote host exposes the Apple Filing Protocol on TCP/548 through Netatalk, the open-source AFP server. AFP responds to an unauthenticated status request that discloses the server name, the AFP protocol versions supported and the authentication methods offered. AFP is a legacy file-sharing protocol that Apple has itself deprecated in favour of SMB.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running an AFP file server:\n\n  {port}  open  {service}  {version}\n\nThe unauthenticated AFP status response disclosed the server name and protocol version shown above.",
+   "impact": "Informational. The unauthenticated status response discloses the server's configured name, its AFP protocol version and its supported authentication schemes, which aids reconnaissance and identifies the software and version for targeting. AFP on a corporate network is almost always an unnecessary service, since the same shares are normally also published over SMB; leaving it enabled doubles the file-sharing attack surface that must be patched. Netatalk has been the subject of several remotely exploitable memory-corruption defects, so the specific version running should be checked against the vendor's advisories - that patch-level assessment is handled separately in this report.",
+   "solution": "Disable the AFP service on these appliances unless there is a documented requirement to support legacy macOS clients that cannot use SMB. Where AFP must remain, keep Netatalk at the current vendor release, disable guest access, and restrict TCP/548 to the specific client subnets that require it. Verify that the same data is not being published simultaneously over AFP and SMB with inconsistent permissions.",
+   "solution_type": "Mitigation",
+   "affected": "NAS appliances and servers running Netatalk (AFP) on TCP/548.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "Rated 0.0 (log level) because the confirmed impact of the check itself is service and version disclosure to an unauthenticated caller. Its value in this report is twofold: it identifies an obsolete protocol that should simply be switched off, and the version string it recovers feeds the patch-level review, since Netatalk's security history includes pre-authentication remote code execution defects. Both hosts carrying AFP here (198.51.100.10 and 198.51.100.10) also expose an iSCSI target and an SMB/Samba service on the same address, and 198.51.100.10 additionally runs an rsync daemon; neither of them exposes NFS. That combination is consistent with general-purpose NAS appliances publishing several file-sharing protocols simultaneously on a routed segment.",
+   "references": [
+    "https://netatalk.io/",
+    "https://support.apple.com/en-us/102059"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where service == 'afp'. Expected matches: the first scope = 0; the second scope = 2 findings on 2 hosts - 198.51.100.10 (548/tcp, 'Netatalk 3.1.12 (name: sportcetyBk; protocol 3.4)') and 198.51.100.10 (548/tcp, 'Netatalk 3.1.12 (name: HOST-11; protocol 3.4)')."
+  },
+  {
+   "id": "rsync-daemon-exposed",
+   "name": "rsync Daemon Exposed on the Network",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The remote host runs the rsync daemon on its native port TCP/873. In daemon mode rsync publishes named modules, each mapping to a directory tree. Module listing and module access are controlled entirely by the rsyncd.conf file; authentication (the 'auth users' and 'secrets file' directives) is optional and is off by default, and when it is used the password is sent over an unencrypted channel.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running an rsync daemon:\n\n  {port}  open  {service}  {version}\n\nThe published module list and the authentication requirements of this daemon were NOT enumerated during this assessment.",
+   "impact": "Informational as reported, pending verification. If the daemon publishes modules without 'auth users' configured, any host able to reach the port can list the modules and read - and where 'read only = no' is set, write - the entire directory tree behind each one. Rsync modules commonly expose backup trees, web roots and configuration directories. Where authentication is configured, the daemon-mode password still crosses the network without transport encryption, so it can be captured by anyone on the network path.",
+   "solution": "Determine what modules this daemon publishes and whether they require authentication. If rsync is used only for scheduled transfers between known hosts, run it over SSH ('rsync -e ssh') and disable the standalone daemon entirely. Where the daemon must remain, set 'auth users' and a secrets file for every module, set 'read only = true' unless writes are required, restrict each module with the 'hosts allow' directive, and bind the daemon to a management interface. Restrict TCP/873 at the host and network firewall.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running rsync in daemon mode on TCP/873.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "Reported at 0.0 (log level) because the scan established only that the port is open and identified the service; it did not request the module list, so no statement about published data or authentication can be supported by the evidence. An rsync daemon publishing an unauthenticated read-write module is a High-severity data exposure, so verification of this host should be treated as a priority action even though the finding as scored is informational. The affected host also runs AFP and other file-sharing services, which is consistent with a NAS appliance offering rsync-based replication to remote sites.",
+   "references": [
+    "https://download.samba.org/pub/rsync/rsyncd.conf.5",
+    "https://download.samba.org/pub/rsync/rsync.1"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where service == 'rsync'. Expected matches: the first scope = 0; the second scope = 1 finding on 1 host (198.51.100.10, 873/tcp 'rsync' with an empty version field)."
+  },
+  {
+   "id": "svnserve-exposed",
+   "name": "Subversion svnserve Repository Service Exposed",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The remote host runs svnserve, the standalone Subversion repository server, on its native port TCP/3690. The svn:// protocol is not encrypted. Access is governed by the repository's svnserve.conf file, in which the 'anon-access' directive defaults to read - meaning that unless an administrator has changed it, an unauthenticated client can check out the entire repository history.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) is running a Subversion svnserve repository service:\n\n  {port}  open  {service}  {version}\n\nThe repository list and the anon-access setting of this server were NOT enumerated during this assessment.",
+   "impact": "Informational as reported, pending verification. If 'anon-access = read' is in effect, any host that can reach the port can retrieve the full source history of the repositories served. Source repositories routinely contain hard-coded credentials, connection strings, API keys, cryptographic material and internal architecture detail, and the version history preserves secrets even after they were removed from the current revision. The svn:// protocol also transmits the CRAM-MD5 authentication exchange and all repository content without encryption, so a party on the network path can observe it.",
+   "solution": "Set 'anon-access = none' and 'auth-access = write' in svnserve.conf for every repository, and require authenticated access. Prefer serving Subversion over HTTPS via mod_dav_svn, or tunnel svn over SSH (svn+ssh://), so that the transport is encrypted and integrated with the organisation's authentication. Restrict TCP/3690 to the developer subnets that require it. Audit the repository content and history for embedded credentials and rotate anything found.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running the standalone svnserve daemon on TCP/3690.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "Reported at 0.0 (log level) because the assessment confirmed only that svnserve is listening and answering - no repository was listed and no checkout was attempted, so anonymous readability cannot be asserted from this evidence. It is included because the default configuration of svnserve is anonymous read, which makes verification worthwhile out of proportion to the score: a source repository readable from the corporate network is a credential-disclosure problem, not merely an information-disclosure one. A source-control service reachable on a bank's internal network also warrants a check that it is a sanctioned, backed-up and access-reviewed system rather than a developer-run instance.",
+   "references": [
+    "https://svnbook.red-bean.com/en/1.7/svn.serverconfig.svnserve.html",
+    "https://subversion.apache.org/security/"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. EMIT one finding per (ip, port) where service == 'svnserve'. Expected matches: the first scope = 0; the second scope = 1 finding on 1 host (198.51.100.10, 3690/tcp 'svnserve' version 'Subversion')."
+  },
+  {
+   "id": "java-rmi-registry-exposed",
+   "name": "Java RMI Registry Exposed on the Network",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The remote host exposes one or more Java RMI registry endpoints. The RMI registry is a naming service that lets a client look up remote object references by name; the registry itself performs no authentication of lookup or list operations, and RMI transports serialised Java objects over an unencrypted channel by default.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) exposes a Java RMI endpoint:\n\n{detail}\n\nThe bound object names and the server's deserialisation behaviour were NOT enumerated during this assessment.",
+   "impact": "Informational as reported, pending verification. An unauthenticated caller can normally list the objects bound in the registry, which discloses application internals and the remote interfaces on offer. Whether that can be escalated depends on the application: RMI endpoints that deserialise attacker-supplied objects and that have a suitable gadget chain on the classpath have historically been exploitable for remote code execution, and registries that permit rebinding allow an attacker to substitute a remote object reference. Neither condition was tested here, and no claim of exploitability is made from this evidence.",
+   "solution": "Restrict RMI ports so that they are reachable only from the specific application servers that use them; RMI is a server-to-server mechanism and should never be reachable from user networks. Enable TLS for the RMI transport (SslRMIClientSocketFactory / SslRMIServerSocketFactory) and require client authentication. Set a JVM deserialisation filter (the jdk.serialFilter system property, or an application-level ObjectInputFilter) that allows only the classes the application legitimately exchanges. Keep the JVM and application framework at the current patch level.",
+   "solution_type": "Mitigation",
+   "affected": "Java application servers exposing an RMI registry or RMI object endpoint on a network-reachable interface.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "Reported at 0.0 (log level) and worded carefully: nmap identified the RMI protocol from its handshake but the assessment did not list the registry, did not attempt a rebind and did not send a serialised payload, so describing this as a remote code execution finding would not be supported by the evidence. It is reported because an RMI registry reachable from a general network segment is an architectural exposure worth closing regardless of current exploitability, and because the host concerned (198.51.100.10) is a dense Java and middleware server - three separate RMI endpoints on 1099, 8100 and 8200, a 'remoting' service on 8085 and a large number of HTTP listeners - which indicates an application platform that has been deployed with its management interfaces left on the data network. The JDWP debug agents found elsewhere in this report are on different hosts; this host does not expose one.",
+   "references": [
+    "https://docs.oracle.com/javase/8/docs/technotes/guides/rmi/",
+    "https://docs.oracle.com/en/java/javase/11/core/serialization-filtering1.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. Collect, per host, every (port, service, version) where service == 'java-rmi'. EMIT ONE finding per host, {detail} rendered as one indented line per matched port, {port} set to the comma-joined port list. Expected matches: the first scope = 1 host (198.51.100.10, ports 1099, 8100 and 8200, each 'java-rmi' version 'Java RMI'); the second scope = 0."
+  },
+  {
+   "id": "windows-management-services-exposed",
+   "name": "Windows Management and Remote Access Services Reachable (MSRPC 135, NetBIOS 139, RDP 3389, WinRM 5985)",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "The host exposes the standard Windows management and remote-access services to the scanning network: the RPC endpoint mapper (TCP/135), the NetBIOS session service (TCP/139), Remote Desktop (TCP/3389) and Windows Remote Management (TCP/5985). These services are required for normal domain operation and for administration, so their presence is expected on a Windows estate. They are recorded here as attack-surface inventory, not as a defect in themselves: the relevant question is whether they are reachable from networks that have no business reaching them.",
+   "detection_result_tpl": "The remote host {ip} ({hostname}) exposes the following Windows management and remote-access services to the scanning network:\n\n{detail}\n\nThese services are reachable from the assessment vantage point. Their presence is expected on a domain-joined Windows system; this entry records the exposed management surface for segmentation review.",
+   "impact": "Informational. Collectively these four services constitute the administrative control plane of a Windows host. The RPC endpoint mapper and the NetBIOS session service disclose host, domain and service information to unauthenticated callers and are the first targets of internal reconnaissance and of relay attacks. Remote Desktop and WinRM accept interactive and remote-command logons and are therefore the principal destinations for credential-stuffing, password-spraying and stolen-credential lateral movement. The practical risk is a function of who can reach them: a flat network in which every workstation can reach every server's RDP and WinRM ports converts any single workstation compromise into an estate-wide credential attack surface.",
+   "solution": "Apply network segmentation so that administrative services are reachable only from designated management networks or privileged access workstations, rather than from general user VLANs - implement this with host-based Windows Defender Firewall rules distributed by Group Policy as well as with network access lists. Require Network Level Authentication for Remote Desktop and place RDP behind a Remote Desktop Gateway. Ensure WinRM uses Kerberos or Negotiate authentication and that Basic authentication and unencrypted transport are disabled (AllowUnencrypted = false). Restrict the RPC dynamic port range and block NetBIOS where it is not required. Monitor authentication to these services for spraying and anomalous source addresses.",
+   "solution_type": "Mitigation",
+   "affected": "Domain-joined Microsoft Windows servers and workstations.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "This entry is scored at 0.0 (log level) deliberately and MUST remain so. These services are present on essentially every Windows host in both scopes; assigning them any score above zero would add roughly nine hundred rated findings to the assessment, inflate the total vulnerability count and the average-vulnerabilities-per-asset statistic in the executive summary, and raise the calculated risk score of every Windows asset in the estate - all without describing a single actual defect. Recording them at log level preserves the inventory value (which hosts expose which administrative services, for the segmentation review) without corrupting the statistics. Two specific claims are deliberately NOT made here because they were not tested: WinRM on port 5985 is described as unencrypted HTTP by its port number only - in its default configuration WinRM applies Kerberos or NTLM message-level encryption to the payload, so it must not be reported as a cleartext protocol; and no assertion is made about whether Remote Desktop requires Network Level Authentication, as that was not determined. SMB (TCP/445) is deliberately excluded from this entry because SMB dialect and signing configuration are assessed in detail elsewhere in this report.",
+   "references": [
+    "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/clients/remote-desktop-allow-access",
+    "https://learn.microsoft.com/en-us/windows/win32/winrm/authentication-for-remote-connections",
+    "https://learn.microsoft.com/en-us/windows-server/security/securing-privileged-access/securing-privileged-access"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt with the host/port regexes described in the jdwp entry. Collect, per host, every (port, service, version) where: port == 135 AND service == 'msrpc'; OR port == 139 AND service starts with 'netbios-ssn'; OR port == 3389 AND service starts with 'ms-wbt-server'; OR port == 5985 AND service in {'http', 'wsman', 'wsman?'}. Exclude service == 'tcpwrapped' in every case. EMIT ONE finding PER HOST (not per port) that matched at least one of the four, with {detail} rendered as one indented line per matched port in the form '  <port>/<proto>  open  <service>  <version>' and {port} set to the comma-joined list of matched ports. Do NOT include port 445 - SMB is covered by the SMB/signing findings. Expected match counts, by port, as distinct hosts: the first scope = 135:243, 139:224, 3389:243, 5985:241; the second scope = 135:46, 139:42, 3389:46, 5985:44. Emitting one finding per host, the union yields EXACTLY 243 findings in the first scope and 53 findings in the second scope."
+  }
+ ]
+}

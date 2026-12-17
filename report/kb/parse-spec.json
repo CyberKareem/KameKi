@@ -1,0 +1,633 @@
+{
+ "entries": [],
+ "_meta": {
+  "title": "kameKi raw-file parsing specification for the the client VA deliverables",
+  "generated": "2026-09-24",
+  "scopes": {
+   "the first scope": "/Users/cyberkareem/Documents/TransferNow-20260924caYSMMe9/the first scope/kameki-raw-<date>/",
+   "the second scope": "/Users/cyberkareem/Documents/TransferNow-20260924caYSMMe9/the second scope/kameki-raw-<date>/"
+  },
+  "status": "Values are quoted as {the first scope, the second scope} and were computed against both raw scopes. This document was re-verified line-by-line on 2026-09-24 by an independent adversarial pass that re-derived every count from the raw files; the figures below are that pass's measured values. Thirteen defects in the first draft -- including one parser rule that silently dropped a writable share -- were corrected in place. The full list, including a correction made to this correction pass itself, is in _meta.corrections_applied.",
+  "corrections_to_the_brief": [
+   "The brief asked to find 'the host that appears in live.txt but not in service-cves.txt'. NO SUCH HOST EXISTS: service-cves.txt has 296 'Nmap scan report for' blocks for 296 live IPs with empty symmetric difference. The 295-vs-296 gap is that 198.51.100.10 has a block but ZERO open ports ('All 1000 scanned ports ... are in ignored states'). See spec['service-cves.txt'].edge_cases.",
+   "The brief described auth-fail-raw.txt as containing failures. It does not: it is the SMB-reachable host pool (242 / 60), and auth-fail == auth-fail-raw - auth-ok. See spec['auth-fail-raw.txt']."
+  ],
+  "common": {
+   "netexec_line_prefix": {
+    "description": "auth-status.txt, shares.txt, password-policy.txt and local-admins.txt are all netexec (nxc) SMB output and share ONE fixed-width line prefix. Verified on all 8 files x 2 scopes: the protocol/ip/port/name columns are byte-stable at the same offsets in every single line.",
+    "columns": {
+     "protocol": "line[0:25].strip()  -> always 'SMB'",
+     "ip": "line[25:41].strip()",
+     "port": "line[41:48].strip()  -> always '445'",
+     "netbios_name": "line[48:65].strip()",
+     "payload": "line[65:]  (do NOT strip the left side; leading spaces are semantic in password-policy.txt)"
+    },
+    "regex_equivalent": "^SMB\\s+(?P<ip>\\S+)\\s+(?P<port>\\d+)\\s+(?P<name>\\S+)\\s+(?P<payload>.*)$",
+    "prefer": "Use the SLICE form (line[65:]) rather than the regex, because the payload of password-policy.txt sub-flag lines and shares.txt share rows carries meaningful leading/embedded whitespace that \\s+ would destroy.",
+    "verified_offsets": "name field starts at col 48 and payload at col 65 in 100% of SMB lines (the first scope: 1452+2395+844+1133; the second scope: 360*4).",
+    "edge_cases": [
+     "Longest observed netbios_name is 15 chars (the first scope) and 16 chars ('ENDPOINT-CENTRAL' at 198.51.100.10, the second scope). The column is 17 wide so both fit. If a future name is >=17 chars the fixed-width slice would break: the generator MUST assert that line[64] is a space for every SMB line and fail loudly otherwise.",
+     "EXACTLY ONE line per file does not start with 'SMB': the nxc progress bar 'Running nxc against <N> targets \\u2501... 100% 0:00:00'. Skip any line not starting with 'SMB' -- but FIRST harvest N from it (see supplied_target_count).",
+     "Payloads are right-padded with trailing spaces. Always rstrip the extracted payload fields.",
+     "The same (ip, payload) can repeat across lines; de-duplicate where a set is wanted."
+    ]
+   },
+   "nmap_normal_host_block": {
+    "description": "service-cves.txt, smb-security.txt and discovery.txt are nmap -oN ('normal') output. Split into per-host blocks on the 'Nmap scan report for' line.",
+    "split_rule": "re.split(r'(?m)^(?=Nmap scan report for )', text) then discard the leading '# Nmap ...' preamble chunk.",
+    "host_header_grammar": "TWO alternatives, both occur:\n  (a) 'Nmap scan report for <name> (<ip>)'  -- when nmap resolved a PTR/DNS name\n  (b) 'Nmap scan report for <ip>'           -- when it did not",
+    "python_rule": "m = re.match(r'^Nmap scan report for (?:(?P<name>\\S+) \\((?P<ip1>[0-9.]+)\\)|(?P<ip2>[0-9.]+))$', line); ip = m['ip1'] or m['ip2']; name = m['name']  # may be None",
+    "verified": "the first scope service-cves.txt: 296 blocks, 153 of form (a), 143 of form (b). the second scope: 81 blocks, 0 of form (a), 81 of form (b) -- the second scope has NO DNS names at all."
+   }
+  },
+  "hostname_resolution": {
+   "problem": "Three partial and sometimes-conflicting name sources must collapse to ONE 'Asset Name' per IP for the Live Host Summary, the Remediation 'Hostname' column and the Asset Summary sheet.",
+   "sources": {
+    "discovery.gnmap": "DNS/PTR FQDN, mixed case, e.g. 'AD-Office365.corp.example'. Covers 153/296 the first scope, 0/81 the second scope.",
+    "service-cves.txt": "PTR name captured at -sV time from the 'Nmap scan report for <name> (<ip>)' header. Covers the same 153 the first scope hosts, 0 the second scope.",
+    "auth-status.txt": "NetBIOS computer name, UPPERCASE, e.g. 'DIRSYNC-01'. Covers 242/296 the first scope, 60/81 the second scope.",
+    "shares.txt / password-policy.txt / local-admins.txt": "Same NetBIOS name column; redundant with auth-status.txt."
+   },
+   "coverage_measured": {
+    "the first scope": "both DNS and NetBIOS: 150 ; DNS only: 3 ; NetBIOS only: 92 ; NEITHER: 51 (of 296 live)",
+    "the second scope": "both: 0 ; DNS only: 0 ; NetBIOS only: 60 ; NEITHER: 21 (of 81 live)"
+   },
+   "precedence": [
+    "1. discovery.gnmap DNS name, if the parenthesised name is non-empty. It is the most human-meaningful and matches how the client    names assets. Use the FQDN as-is (preserve its mixed case).",
+    "2. service-cves.txt 'Nmap scan report for <name>' PTR name, if (1) is absent. (Covers the same hosts in this dataset, but is a free    independent fallback.)",
+    "3. auth-status.txt NetBIOS name, if no DNS name exists. Render it as captured (UPPERCASE).",
+    "4. Literal '-' when no source has a name. This matches the Clone Systems reference, which prints '-' for unnamed assets.",
+    "NEVER synthesise a name from the IP, and never leave the cell blank."
+   ],
+   "conflicts_found": [
+    "PTR DRIFT (1 host, the first scope): 198.51.100.10 is 'OnboardingBo.corp.example' in discovery.gnmap but 'onboarding.corp.example' in service-cves.txt -- the two nmap runs are ~2h apart and the PTR answer differed between them. Precedence rule 1 resolves it deterministically to the discovery.gnmap value, so the deliverable prints 'OnboardingBo.corp.example'. Record the alternate in a footnote if an appendix lists aliases. (Re-measured 2026-09-24: an earlier draft of this document had the two sources the wrong way round.)",
+    "DNS-SHORT vs NETBIOS MISMATCH (21 hosts, the first scope): the DNS short name and the NetBIOS name genuinely differ, e.g. 198.51.100.10 is 'HOST-17' by DNS but 'HOST-18' by NetBIOS; 198.51.100.10 is 'HOST-19' vs 'HOST-20'; 198.51.100.10 is 'eccinte.corp.example' vs 'APP-03'. These are stale/aliased DNS records, not a parsing error. Precedence rule 1 makes the choice deterministic; do NOT attempt to merge or 'correct' them.",
+    "CASE: DNS names are mixed case and NetBIOS names are uppercase. Compare case-insensitively when testing for agreement, but PRESERVE the original case when printing."
+   ],
+   "python_rule": "def asset_name(ip, dns, sc_names, netbios):\n    return dns.get(ip) or sc_names.get(ip) or netbios.get(ip) or '-'\nBuild dns from discovery.gnmap (non-empty parens only), sc_names from service-cves.txt host headers, netbios from auth-status.txt '[*]' banner lines.",
+   "scope2_consequence": "Scope-2 has ZERO DNS names, so 60 of its 81 assets are named only by NetBIOS and 21 carry '-'. The Live Host Summary for Scope-2 will look markedly sparser than Scope-1's. That is a true property of the data, not a defect -- do not fabricate names to fill it."
+  },
+  "corrections_applied": [
+   "shares.txt: the payload classifier 'startswith(\"Share\")' was a REAL PARSER BUG -- it discarded three legitimate share rows whose NAME begins with 'Share' ('Share_webapps' on 198.51.100.10, 'Shared floder' on 198.51.100.10, 'Share-Holders' on 198.51.100.10). 'Shared floder' is READ,WRITE, so the bug silently dropped a writable share from the deliverable. The rule now requires an exact match on the header literal. Corrected counts: 1140 share rows (was 1137), 762 empty / 290 READ / 86 READ,WRITE / 1 WRITE (ACL) / 1 READ,WRITE (ACL), 88 rows granting write (was 87). Header rows remain 197.",
+   "local-admins.txt: MEMBER row count corrected 63 -> 66. The 63 figure was produced by an 'S-1-5-21'-anchored regex -- the exact bug this file's own edge_case warns against. The three extra rows are 'S-1-5-9 - ENTERPRISE DOMAIN CONTROLLERS' on 198.51.100.10, 198.51.100.10 and 198.51.100.10.",
+   "shares.txt grammar: the the second scope BANNER count was stated as 360; 360 is that file's TOTAL SMB line count. The true the second scope banner count is 60. the first scope's 439 '[*]' lines resolve to 242 OS banners plus 197 progress lines.",
+   "service-cves.txt: the claim 'NO vulners row has a score below 5.0 (observed range 5.0-10.0)' was FALSE. 66 the first scope and 75 the second scope rows carry score 0.0. The mincvss=5.0 floor holds for CVE rows only; the non-CVE exploit-database rows are not filtered by it.",
+   "hostname_resolution: the PTR-drift example for 198.51.100.10 had the two sources SWAPPED. discovery.gnmap holds 'OnboardingBo.corp.example' and service-cves.txt holds 'onboarding.corp.example' -- not the reverse. This inverts which name precedence rule 1 actually prints.",
+   "web.gnmap: the service list 'http, https, http-alt' was incomplete. Six service labels occur, in BOTH scopes: http, http-alt, http-proxy, https, https-alt, tungsten-https.",
+   "auth-status.txt: the os_string enumeration listed six values and was presented as exhaustive. the first scope carries 9 distinct values and the second scope 8. The omissions are material: 'Unix - Samba' (7 the second scope hosts, NOT Windows) and 'Windows Server 2008 R2 Standard 7600 x64' (1 the first scope host, vendor support ended 2020-01-14).",
+   "smb-security.txt: smb-security-mode message_signing was described as a two-value field. the second scope carries a third value, 'supported' (13 required / 1 supported).",
+   "service-cve-list.txt: the the second scope non-CVE prefix enumeration omitted the colon-less identifier forms, which are the MAJORITY (2003 of 2407 the second scope non-CVE rows). CNVD-YYYY-NNNNN ids occur in both scopes (221 the first scope / 358 the second scope) and are colon-less.",
+   "shares.txt: 'a share name LONGER than the 16-char field' was quantified as 149 rows; 149 is the count at >= 15 characters. 128 rows carry a name of 16+ characters.",
+   "A09/A17/A18 and derived_statistics were updated to match the corrected share-row, writable-share and local-admin-SID figures.",
+   "password-policy.txt: the file conflated AD-domain and local-SAM policies. Of the 10 the first scope policy blocks only 3 are the THE-CLIENT AD domain policy (from DCs 198.51.100.10, 198.51.100.10, 198.51.100.10) and they are ONE policy sampled three times; the other 7 are local SAM policies of member servers. A classification rule, a de-duplication rule and a matching assertion were added, and the reversible-encryption observation was reworded so it does not read as a demonstrated credential compromise.",
+   "methodology caveats: a first revision of this correction pass asserted that 'no file was written, modified or deleted on any share'. That is not establishable from the archived output -- netexec's default --shares write test creates and removes a temporary directory, and the invocation was not archived. The caveat now states only what the data supports."
+  ],
+  "known_downstream_conflicts": [
+   "kb/smb-windows.json, entry 'smb-share-readable-by-standard-domain-account': its detection_logic step (4) says \"SKIP remainders that are empty or that start with 'Share' or '-----'\" -- the SAME prefix-matching bug corrected here. That entry, not this document, is what the generator implements, so as written it still discards 'Share_webapps' (198.51.100.10), 'Shared floder' (198.51.100.10, READ,WRITE) and 'Share-Holders' (198.51.100.10), dropping a writable share from the deliverable. Its stated distribution ('' = 760, READ = 290, READ,WRITE = 86, WRITE = 1, over 1137 rows) is also internally inconsistent: it carries the corrected READ,WRITE count (86) alongside the uncorrected total (1137) and empty count (760), and collapses the two ACL-annotated permissions into one. Correct values are '' = 762, READ = 290, READ,WRITE = 86, WRITE (ACL) = 1, READ,WRITE (ACL) = 1, over 1140 rows on 197 hosts. That file was NOT edited by this pass -- it is owned by a separate review.",
+   "build/make_parse_spec.py regenerates this file from hard-coded literals (json.dump at line 906). Re-running that build DISCARDS every correction recorded here and restores the 1137-row figure, the startswith('Share') rule, the swapped 198.51.100.10 PTR sources and the false 'no vulners row scores below 5.0' claim. Either port these corrections into make_parse_spec.py or stop regenerating this file."
+  ]
+ },
+ "spec": {
+  "service-cves.txt": {
+   "purpose": "Primary evidence file. nmap -sV -Pn --script vulners --script-args mincvss=5.0 against live.txt. Supplies (1) the full per-host open-port/service/version inventory used for 'Detected Open Ports, Services/Protocols' and the Asset Summary sheet, and (2) every CVE finding via the vulners NSE blocks.",
+   "grammar": "Line-oriented STATE MACHINE over nmap normal output. Line classes, in the order the state machine should test them:\n  1. '# Nmap 7.98 scan initiated ... as: <cmdline>'   -> file preamble; harvest the command line for the Scan Profile text.\n  2. '# Nmap done at <ts> -- <N> IP addresses (<M> hosts up) scanned in <S> seconds' -> file trailer.\n  3. 'Nmap scan report for ...'  -> START OF HOST BLOCK. Reset port-table state to OUTSIDE.\n  4. 'Host is up (<lat>s latency).'  -> host liveness; ignore.\n  5. 'Not shown: <N> <reason>'  -> ignore. NOTE the reason is NOT always one clause: 4 the first scope hosts have      'Not shown: 959 filtered tcp ports (no-response), 31 filtered tcp ports (host-unreach)'. Never parse N as the whole count.\n  6. 'All <N> scanned ports on <host> are in ignored states.' -> host has ZERO reportable ports.\n  7. 'PORT      STATE SERVICE           VERSION'  -> enter port-table state IN_PORTS. Column widths VARY per host; never hard-code them.\n  8. '<port>/<proto> <state> <service>[ <version...>]'  -> a port row, only meaningful while IN_PORTS.\n  9. A line beginning with '|' or '|_' -> NSE script output attached to the MOST RECENT port row      (or to the host, if it follows 'Host script results:'). '|_' marks the LAST line of that script block.\n 10. 'Service Info: ...'  -> end of the port table (leave IN_PORTS). Variants observed: 'Service Info: Host: X; OS: Y; CPE: ...',      'Service Info: OS: Windows; CPE: ...', 'Service Info: OSs: Windows, Windows Server 2008 R2 - 2012; CPE: ...'.\n 11. 'Host script results:'  -> subsequent '|' lines are host-scoped, not port-scoped.\n 12. SERVICE FINGERPRINT BLOCK -- see edge_cases. MUST be skipped wholesale.\n 13. blank line -> leave IN_PORTS.",
+   "python_rule": "PORT ROW: re.match(r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+(?P<state>\\S+)\\s+(?P<service>\\S+)(?:\\s+(?P<version>.*))?$', line) AND state_machine_is IN_PORTS. Keep the row only when state == 'open'. version may be None (e.g. '464/tcp open kpasswd5?'). A service token ending in '?' means nmap guessed; keep the '?' out of the service name for display but record it.\n\nVULNERS HEADER: re.match(r'^\\|\\s+vulners:\\s*$', line)  -> the next lines until the block terminator belong to the most recent open port row.\n\nVULNERS SUB-HEADER (product grouping): re.match(r'^\\|[_ ]\\s{2,}(?P<label>\\S.*?):\\s*$', line). The label is USUALLY a CPE ('cpe:/a:microsoft:sql_server:2016') but is NOT always -- see edge_cases.\n\nVULNERS DATA ROW (the money regex, validated to match exactly 6502 rows in the first scope and 3933 in the second scope with zero misses and zero false positives):\n    ROW = re.compile(r'^\\|[_ ]?\\s*\\t(?P<id>[^\\t]+)\\t(?P<score>[^\\t]+)\\t(?P<url>[^\\t]+?)(?:\\t(?P<exploit>\\*EXPLOIT\\*))?$')\nFields are TAB separated. The leading '|' may be followed by '_' (last row of the block) and by spaces before the tab.\nA row is a real CVE finding iff id.startswith('CVE-'). Cast score with float(). exploit is the literal '*EXPLOIT*' or None.",
+   "edge_cases": [
+    "SERVICE FINGERPRINT BLOCKS ARE THE #1 PARSING HAZARD. When nmap cannot identify a service it emits: a line '<N> service(s) unrecognized despite returning data. If you know the service/version, please submit ...', then '==============NEXT SERVICE FINGERPRINT (SUBMIT INDIVIDUALLY)==============' separators, then many lines starting 'SF-Port<port>-TCP:V=7.98%...' and continuation lines starting 'SF:'. the first scope has 2246 such lines, the second scope 636. These contain raw escaped response bytes. RULE: once a line matches r'^SF[-:]' or r'^\\d+ services? unrecognized' or r'^=+NEXT SERVICE FINGERPRINT', set state to OUTSIDE and skip every line until the next blank line or the next 'Nmap scan report for'. VERIFIED SAFE: zero SF lines in either scope match the port-row regex, but relying on that is fragile because the payload is attacker/service-controlled text.",
+    "ZERO-PORT HOST (this is the real explanation of the '295 vs 296' discrepancy the brief asked about): the first scope host 198.51.100.10 (user-VMware-Virtual-Platform.local) DOES have an 'Nmap scan report for' block in service-cves.txt -- there are 296 blocks for 296 live IPs and the set difference against live.txt is EMPTY in both directions. What makes it 295 is that this host has NO 'PORT' header and NO port rows; its block reads 'Host is up (0.0068s latency).' / 'All 1000 scanned ports on user-VMware-Virtual-Platform.local (198.51.100.10) are in ignored states.' / 'Not shown: 1000 closed tcp ports (conn-refused)'. So: 296 hosts scanned, 295 hosts with >=1 open port, 2936 open ports. The generator MUST still emit this host in the Live Host Summary (it responded to discovery) with an empty service list and a risk score of 0. There is exactly one such host in the first scope and none in the second scope. CORRECTION TO THE BRIEF: do not search for a host 'missing from service-cves.txt' -- none is missing.",
+    "PORT-ROW COUNT != OPEN-PORT COUNT. the first scope has 3015 lines matching the port-row regex but only 2936 are state=='open' (19 filtered, 60 closed). the second scope: 784 rows, 773 open (6 filtered, 5 closed). Non-open rows appear because --open was NOT passed to this scan. Filter on state=='open' or the port counts will not reconcile.",
+    "VULNERS SUB-HEADER IS NOT ALWAYS A CPE. the first scope has 134 'vulners:' headers but only 133 CPE sub-headers (the second scope has 31, all CPE). The odd one is on 198.51.100.10 at port 800/tcp (nginx 1.11.8) where the sub-header is the free-text product label '|   nginx 1.11.8: '. Match the sub-header generically as '<label>:' and treat label.startswith('cpe:/') as the CPE case, otherwise store the label as a product string.",
+    "NON-CVE VULNERS IDS: the same tab-separated row format carries non-CVE identifiers which MUST NOT be counted as CVEs. Observed prefix forms: 'SAINT:<hex>', 'EDB-ID:<n>', 'MSF:<TOKEN>', 'PACKETSTORM:<n>', 'EXPLOITPACK:<hex>', 'SSV:<n>', 'VERACODE:<n>', 'CNVD-YYYY-NNNNN', 'POSTGRESQL:CVE-...', 'HTTPD:<hex>', plus bare 36-char GUIDs (githubexploit / gitee) and '1337DAY-ID-<n>' (zdt). CNVD-YYYY-NNNNN and the bare GUID and 1337DAY-ID forms carry NO colon, so a 'split on colon' classifier mis-buckets them. the first scope: 6502 total rows, 2938 CVE, 3564 non-CVE, of which 2618 are colon-less (2179 GUID + 221 CNVD + 218 1337DAY). the second scope: 3933 total, 1526 CVE, 2407 non-CVE, of which 2003 are colon-less (1541 GUID + 358 CNVD + 104 1337DAY).",
+    "*EXPLOIT* MARKER: a trailing tab + '*EXPLOIT*' marks a row with public exploit code. VERIFIED: in BOTH scopes, ZERO bare CVE- rows carry *EXPLOIT*; the marker only ever appears on the non-CVE exploit-database rows. So the generator cannot use *EXPLOIT* to flag a CVE directly -- it must correlate by the CVE embedded in a sibling row's id, or simply not claim exploit availability. Do NOT print 'exploit available' against a CVE on the strength of this marker.",
+    "SCORE RANGE: --script-args mincvss=5.0 filters the CVE rows only. Every CVE row in both scopes scores 5.0-10.0 (min 5.0, max 10.0). It does NOT filter the non-CVE exploit-database rows: 66 the first scope and 75 the second scope rows carry score 0.0 (e.g. 'PACKETSTORM:151227', '1337DAY-ID-30937'), so min() over ALL vulners rows is 0.0, not 5.0. Band CVE rows only, and never treat a 0.0 non-CVE row as a LOW finding. Consequence: the CVE channel can never produce a LOW finding, and the report must disclose the 5.0 cut-off as a coverage caveat.",
+    "The vulners score column is a CVSS BASE SCORE but vulners mixes v2 and v3 scales across records; treat it as 'vendor-reported CVSS' and band it with the CONTEXT.md thresholds (>=7.0 HIGH, 4.0-6.9 MEDIUM). Do not claim it is v3.1 specifically.",
+    "A host block can contain a 'Host script results:' section whose '|' lines are host-scoped. In service-cves.txt this is rare; in smb-security.txt it is the norm. Attribute correctly or SMB findings will be pinned to the wrong port."
+   ],
+   "yields": "records: open_port(ip, port, proto, service, version) x2936 the first scope / x773 the second scope; vulners_row(ip, port, service, version, cpe_or_product, vuln_id, score, url, is_exploit) x6502 / x3933; cve_finding = subset where vuln_id startswith 'CVE-' -> 2938 / 1526 rows, 283 / 260 distinct CVEs; service_info(ip, os_string); host_has_no_ports(ip) x1 the first scope."
+  },
+  "service-cve-list.txt": {
+   "purpose": "Flat sorted distinct CVE list produced by the kameKi wrapper as a convenience index. NOT an independent finding source.",
+   "grammar": "One CVE id per line, sorted, no header, no blank lines. the first scope: 324 lines / 324 distinct. the second scope: 260 / 260.",
+   "python_rule": "[l.strip() for l in open(f) if l.strip()]",
+   "edge_cases": [
+    "RECONCILIATION OF THE 324 vs 283 DISCREPANCY (solved empirically): service-cve-list.txt is NOT the set of CVEs that appear as bare vulners rows. It is the set of ALL tokens matching r'CVE-\\d{4}-\\d{4,7}' found ANYWHERE in service-cves.txt -- i.e. the wrapper ran the equivalent of `grep -oE 'CVE-[0-9]{4}-[0-9]{4,7}' service-cves.txt | sort -u`. VERIFIED: the set of all such tokens in the first scope service-cves.txt is EXACTLY the 324 lines of service-cve-list.txt (set equality, both directions).\nThe extra 41 = CVE ids that only ever occur EMBEDDED INSIDE a vendor-prefixed vulners identifier, never as a standalone CVE row. All 41 are of the form 'POSTGRESQL:CVE-YYYY-NNNN' (e.g. 'POSTGRESQL:CVE-2016-2193', 'POSTGRESQL:CVE-2018-10925', 'POSTGRESQL:CVE-2024-10976'). 283 bare CVE rows + 41 PostgreSQL-prefixed-only = 324.",
+    "the second scope shows NO discrepancy (260 == 260) because the second scope has no PostgreSQL services, so no identifier embeds a CVE id. Its 2407 non-CVE rows are PACKETSTORM (122), EDB-ID (85), SSV (60), MSF (51), SAINT (42), EXPLOITPACK (40), VERACODE (4) and 2003 colon-less ids (1541 bare GUIDs, 358 CNVD-YYYY-NNNNN, 104 1337DAY-ID). The colon-less forms are the MAJORITY and an earlier draft of this document omitted them from the enumeration; none of them embed a CVE id, so the conclusion is unchanged.",
+    "AUTHORITY RULE: the generator must NOT use service-cve-list.txt to count findings. It is host-less and port-less, so it can never populate a Live Host Summary row. Derive everything from the vulners rows in service-cves.txt (283 / 260 distinct CVEs) and use service-cve-list.txt only as a cross-check via the 'all CVE tokens' assertion below. If the report states a distinct-CVE count, state 283 (the first scope) and 260 (the second scope), and if it cites the file, footnote the 41-difference."
+   ],
+   "yields": "cve_index: set[str] of length 324 / 260. Cross-check only."
+  },
+  "live.txt": {
+   "purpose": "The authoritative list of hosts that responded to discovery. Drives 'Live Assets' in the Executive VRMS and the Live Host Summary table.",
+   "grammar": "One IPv4 address per line, no header, no blanks, ascending-ish order. the first scope: 296 lines / 296 distinct. the second scope: 81 / 81.",
+   "python_rule": "live = [l.strip() for l in open(f) if l.strip()]  ; assert len(live) == len(set(live))",
+   "edge_cases": [
+    "Exactly equals the set of 'Nmap scan report for' hosts in service-cves.txt (verified both directions, both scopes).",
+    "Exactly equals the set of 'Host: <ip> (...) Status: Up' lines in discovery.gnmap.",
+    "Includes 198.51.100.10 which has zero open ports -- do not drop it."
+   ],
+   "yields": "live_hosts: list[str] (296 / 81)."
+  },
+  "no-response.txt": {
+   "purpose": "Targets that never answered discovery. Supplied - Live = No response.",
+   "grammar": "One IPv4 per line. the first scope: 26 lines. the second scope: 19 lines.",
+   "python_rule": "no_response = [l.strip() for l in open(f) if l.strip()]",
+   "edge_cases": [
+    "VERIFIED: set(live) | set(no_response) == the supplied target list from access_notes.rtf, EXACTLY, in both scopes (the first scope 296+26=322, the second scope 81+19=100), with empty symmetric difference. The two sets are disjoint.",
+    "Report these as 'not responding / out of scope at scan time', never as 'secure'."
+   ],
+   "yields": "no_response_hosts: list[str] (26 / 19)."
+  },
+  "discovery.gnmap": {
+   "purpose": "Greppable host-discovery output. PRIMARY source of the DNS/PTR hostname for each IP, and the authoritative supplied-target count.",
+   "grammar": "nmap -oG format.\n  '# Nmap <ver> scan initiated <ts> as: <cmdline>'\n  'Host: <ip> (<dnsname>)\\tStatus: Up'   -- the parentheses are ALWAYS present but may be EMPTY: 'Host: 198.51.100.10 ()\\tStatus: Up'\n  '# Nmap done at <ts> -- <SUPPLIED> IP addresses (<UP> hosts up) scanned in <S> seconds'",
+   "python_rule": "HOST: m = re.match(r'^Host:\\s+(?P<ip>\\S+)\\s+\\((?P<name>[^)]*)\\)\\s+Status:\\s+(?P<status>\\w+)', line); record dns_name[ip] = m['name'] ONLY if m['name'] is non-empty; live iff status == 'Up'.\nDONE: m = re.search(r'^# Nmap done at .* -- (?P<supplied>\\d+) IP addresses \\((?P<up>\\d+) hosts up\\)', line, re.M)",
+   "edge_cases": [
+    "The '()' empty-name form is common: the first scope has 153 named of 296; the second scope has 0 named of 81 (every the second scope line is '()'). A generator that assumes a name is present will produce '()' artefacts in the report.",
+    "The '# Nmap done' line of discovery.gnmap is the single best in-band source of the SUPPLIED target count: the first scope states '322 IP addresses (296 hosts up)', the second scope states '100 IP addresses (81 hosts up)'. Both match the RTF lists exactly.",
+    "web.gnmap and service-cves.txt also carry '# Nmap done' lines but their <SUPPLIED> is 296 / 81 because those scans were fed live.txt, not targets.txt. Only discovery.gnmap's done-line carries the true supplied count. Do not read the count from the wrong file.",
+    "The initiating command line references '-iL targets.txt', confirming targets.txt existed at scan time but was not archived."
+   ],
+   "yields": "dns_name: dict[ip -> fqdn] (153 / 0); discovery_up: set[ip]; supplied_count: int (322 / 100); up_count: int (296 / 81)."
+  },
+  "discovery.txt": {
+   "purpose": "Human-readable (-oN) twin of discovery.gnmap from the same scan. Redundant; use discovery.gnmap instead.",
+   "grammar": "'Nmap scan report for <name> (<ip>)' or '... for <ip>', each followed by 'Host is up (<lat>s latency).'",
+   "python_rule": "Same host-header regex as the shared nmap_normal_host_block rule. Only parse this file as a fallback if discovery.gnmap is absent.",
+   "edge_cases": [
+    "Carries identical information to discovery.gnmap; parsing both risks double-counting. Pick ONE (gnmap) and assert agreement.",
+    "the second scope's discovery.txt confirms the no-DNS finding: every block is the bare-IP form."
+   ],
+   "yields": "Nothing the generator needs; cross-check only."
+  },
+  "web.gnmap": {
+   "purpose": "nmap -Pn -p80,443,8000,8080,8443,9443 --open against live.txt. Identifies web-facing services for the Services and Ports table.",
+   "grammar": "nmap -oG. Each host emits TWO lines:\n  'Host: <ip> (<dnsname>)\\tStatus: Up'\n  'Host: <ip> (<dnsname>)\\tPorts: <p>/open/tcp//<svc>///, <p>/open/tcp//<svc>///\\tIgnored State: closed (N)'\nOnly hosts with at least one open web port get the 'Ports:' line (because --open was used).",
+   "python_rule": "line.split('\\t') then for the field starting 'Ports: ', strip that prefix, split on ', ', and parse each entry with r'^(?P<port>\\d+)/(?P<state>\\w+)/(?P<proto>\\w+)//(?P<service>[^/]*)///$'. Keep state == 'open'. The gnmap port record is 7 slash-separated fields (port/state/proto/owner/service/sunrpc/version); owner, sunrpc and version are empty here, which is why the tail is '///'.",
+   "edge_cases": [
+    "Do NOT split the line on whitespace -- the separator between 'Host: ...' and 'Ports: ...' is a literal TAB and DNS names never contain tabs.",
+    "The 'Ignored State: closed (N)' trailer is another tab-delimited field; ignore it.",
+    "Hosts appear on a Status line even when they have no open web port, so count distinct IPs from 'Ports:' lines only. VERIFIED: distinct IPs on Ports lines = 159 (the first scope) and 39 (the second scope), exactly matching web-hosts.txt.",
+    "Services observed (identical set in BOTH scopes, six labels): http, http-alt, http-proxy, https, https-alt, tungsten-https. These are nmap's -p port-table guesses (no -sV in this scan), so do not present them as confirmed products. An earlier draft listed only three; a generator that hard-codes a three-value vocabulary will drop rows."
+   ],
+   "yields": "web_port(ip, port, service) rows; web_hosts: set[ip] (159 / 39)."
+  },
+  "web-hosts.txt": {
+   "purpose": "Convenience list of IPs with at least one open web port.",
+   "grammar": "One IPv4 per line. the first scope: 159. the second scope: 39.",
+   "python_rule": "set(l.strip() for l in open(f) if l.strip())",
+   "edge_cases": [
+    "VERIFIED identical to the distinct IPs on web.gnmap 'Ports:' lines in both scopes. Safe to use directly; assert agreement."
+   ],
+   "yields": "web_hosts: set[ip] (159 / 39)."
+  },
+  "auth-status.txt": {
+   "purpose": "netexec SMB output. THE single richest host-metadata file: gives OS string, NetBIOS name, AD domain, SMB signing posture, SMBv1 support, null-session support and domain-controller role. Drives 'Operating Systems Discovered' in the Executive VRMS and the OS column of the Remediation sheet.",
+   "grammar": "Fixed-width netexec prefix (see common.netexec_line_prefix) + a payload of one of THREE shapes:\n  BANNER  '[*] <os_string> (name:<X>) (domain:<Y>) (signing:<True|False>) (SMBv1:<True|False>)[ (Null Auth:True)][ (DC:True)]'\n  SUCCESS '[+] <domain>\\\\<user>:<password> [(Pwn3d!)]'\n  FAILURE '[-] <domain>\\\\<user>[@<target-domain>]:<password> <NT_STATUS_CODE>'\nCounts -- the first scope: 242 banner, 591 success, 619 failure, 1452 SMB lines + 1 progress line = 1453. the second scope: 60 banner, 0 success, 300 failure, 360 SMB lines + 1 progress = 361.",
+   "python_rule": "Stage 1, classify by payload[:3]: '[*]' banner, '[+]' success, '[-]' failure.\nStage 2, BANNER regex that survives every variant present (the optional groups are what make it survive -- (Null Auth:True) and (DC:True) are present on only some lines, and the OS string itself contains spaces, slashes and digits):\n    BANNER = re.compile(\n        r'^\\[\\*\\]\\s+(?P<os>.*?)\\s+'\n        r'\\(name:(?P<name>[^)]*)\\)\\s+'\n        r'\\(domain:(?P<domain>[^)]*)\\)\\s+'\n        r'\\(signing:(?P<signing>True|False)\\)\\s+'\n        r'\\(SMBv1:(?P<smbv1>True|False)\\)'\n        r'(?:\\s+\\(Null Auth:(?P<nullauth>True|False)\\))?'\n        r'(?:\\s+\\(DC:(?P<dc>True|False)\\))?\\s*$')\n    -- the non-greedy (?P<os>.*?) anchored by the literal ' (name:' is what correctly captures OS strings such as     'Windows 10 / Server 2019 Build 17763 x64' and 'Windows Server 2012 R2 Standard 9600 x64'.\nStage 3, CREDENTIAL lines:\n    OKRE  = re.compile(r'^\\[\\+\\]\\s+(?P<domain>[^\\\\]+)\\\\(?P<user>[^:]+):(?P<password>.*?)(?:\\s+\\((?P<pwned>Pwn3d!)\\))?\\s*$')\n    FAILRE= re.compile(r'^\\[-\\]\\s+(?P<domain>[^\\\\]+)\\\\(?P<user>[^:@]+)(?:@(?P<authdom>[^:]+))?:(?P<password>.*?)\\s+(?P<status>STATUS_\\S+)\\s*$')\n    NOTE the user field may carry an '@<domain>' suffix ONLY on failure lines (e.g. 'corp.example\\\\svc-scan@corp.example:...');     that is netexec echoing the attempted auth domain. Capture it but never print it.\nREDACTION: the password group MUST be discarded at parse time and replaced with '[REDACTED:password]'. Never let it reach a dict that is serialised to disk.",
+   "edge_cases": [
+    "The port column is always '445'; do not assume other ports appear.",
+    "os_string is FREE TEXT and the vocabulary is NOT closed -- do not hard-code it. Measured distinct values: the first scope (9): 'Windows 10 / Server 2019 Build 17763 x64' (106), 'Windows Server 2016 Standard 14393 x64' (85), 'Windows Server 2022 Build 20348 x64' (34), 'Windows Server 2016 Datacenter 14393 x64' (7), 'Windows Server 2019 Standard 17763 x64' (4), 'Windows Server 2012 R2 Standard 9600 x64' (3), 'Windows Server 2008 R2 Standard 7600 x64' (1), 'Windows 10 / Server 2016 Build 14393 x64' (1), 'Windows 10 / Server 2019 Build 19041 x64' (1). the second scope (8): 'Windows Server 2022 Build 20348 x64' (28), 'Windows Server 2019 Standard 17763 x64' (10), 'Windows 10 / Server 2019 Build 17763 x64' (7), 'Unix - Samba' (7), 'Windows 10 / Server 2016 Build 14393 x64' (3), 'Windows Server 2022 Standard 20348 x64' (3), 'Windows 10 / Server 2019 Build 19041 x64' (1), 'Windows 10 / Server 2019 Build 19041 x32' (1). TWO values are material to the deliverable and were missing from an earlier draft: 'Unix - Samba' (7 the second scope hosts are NOT Windows, so a Windows-only 'Operating Systems Discovered' block would misreport them) and 'Windows Server 2008 R2 Standard 7600 x64' (1 the first scope host; Microsoft extended support for Windows Server 2008 R2 ended on 2020-01-14; the paid Extended Security Update programme then ran three years on-premises to 2023-01-10, with a fourth year to 2024-01-09 for Azure-hosted instances only. As of the 2026 scan date no ESU path remains, so this host receives no security updates from the vendor by any route. State it as an unsupported-platform observation; do not assert that any specific patch is missing, because no patch-level data was collected -- see windows-cves.csv). Note the ' / ' inside the 'Windows 10 / Server ...' forms -- do not split the OS on '/'. Note also the 'x32' variant alongside 'x64'.",
+    "STATUS codes observed include STATUS_LOGON_FAILURE and STATUS_NETLOGON_NOT_STARTED. Treat any STATUS_* as a failure; do not enumerate the codes exhaustively in the regex.",
+    "MULTIPLE credential attempts per host: the same IP appears on several [+]/[-] lines (6 credential variants were tried). A host counts as auth-OK if it has >=1 [+] line. Deduplicate by IP.",
+    "(Null Auth:True) appears on 164 the first scope hosts and 17 the second scope hosts -- this is a REPORTABLE FINDING (anonymous SMB session permitted), and it is present regardless of whether credentialed auth then succeeded.",
+    "(DC:True) marks 5 domain controllers in the first scope and 4 in the second scope.",
+    "The final line is the nxc progress bar, not an SMB line."
+   ],
+   "yields": "host_meta(ip, netbios_name, os_string, ad_domain, signing_required: bool, smbv1: bool, null_auth: bool, is_dc: bool) x242 the first scope / x60 the second scope; auth_success_ips (197 / 0); auth_failure_ips."
+  },
+  "auth-ok.txt": {
+   "purpose": "IPs where at least one supplied credential authenticated over SMB. Drives the 'Authenticated' claim in the Scan Profile.",
+   "grammar": "One IPv4 per line. the first scope: 197 lines. the second scope: 0 lines (FILE IS EMPTY).",
+   "python_rule": "auth_ok = set(l.strip() for l in open(f) if l.strip())  # tolerate a 0-byte file",
+   "edge_cases": [
+    "the second scope's file is 0 bytes. open().read() returns ''. The generator must not crash and must not treat 'no data' as 'not measured'.",
+    "VERIFIED: auth_ok is exactly the set of IPs carrying a '[+] domain\\\\user:pass' line in auth-status.txt.",
+    "CONSEQUENCE FOR THE DELIVERABLE (CONTEXT.md integrity rule 3): the second scope must not be labelled 'Authenticated'. Its Scan Profile must state that 0 of 60 SMB-reachable hosts accepted the supplied credentials and that results are effectively unauthenticated."
+   ],
+   "yields": "auth_ok: set[ip] (197 / empty set)."
+  },
+  "auth-fail.txt": {
+   "purpose": "IPs that exposed SMB but where NO supplied credential authenticated. THIS IS THE FILE THE GENERATOR MUST TRUST for 'auth failed'.",
+   "grammar": "One IPv4 per line. the first scope: 45. the second scope: 60.",
+   "python_rule": "auth_fail = set(l.strip() for l in open(f) if l.strip())",
+   "edge_cases": [
+    "VERIFIED IDENTITY: set(auth_fail) == set(auth_fail_raw) - set(auth_ok), exactly, in BOTH scopes.",
+    "the first scope: 242 - 197 = 45. the second scope: 60 - 0 = 60 (which is why the two the second scope files look identical and are byte-identical in length)."
+   ],
+   "yields": "auth_fail: set[ip] (45 / 60)."
+  },
+  "auth-fail-raw.txt": {
+   "purpose": "MISNAMED FILE -- RESOLVED EMPIRICALLY. Despite the name, this is NOT a list of authentication failures. It is the list of every host that presented an SMB banner, i.e. every SMB-REACHABLE host (port 445 responsive to netexec). It is the pre-filter pool from which auth-ok is subtracted to produce auth-fail.",
+   "grammar": "One IPv4 per line, sorted. the first scope: 242 lines / 242 distinct. the second scope: 60 / 60.",
+   "python_rule": "smb_reachable = set(l.strip() for l in open(f) if l.strip())",
+   "edge_cases": [
+    "PROOF (the first scope, 242 vs 45): the first entries of auth-fail-raw.txt are 198.51.100.10, 198.51.100.10, 198.51.100.10 ... all of which are ALSO in auth-ok.txt. A genuine failure list could not contain successful hosts. Three independent set-equalities confirm the true meaning:\n  (1) set(auth_fail_raw) == set of distinct IPs on '[*]' banner lines in auth-status.txt  -> EXACT MATCH, both scopes.\n  (2) set(auth_ok) - set(auth_fail_raw) == empty  -> auth_ok is a strict subset, both scopes.\n  (3) set(auth_fail_raw) - set(auth_ok) == set(auth_fail)  -> EXACT MATCH, both scopes.\n  (4) len(auth_fail_raw) == number of 'smb-protocols' script blocks in smb-security.txt (242 / 60) -> EXACT MATCH.",
+    "SECOND SCOPE CHECK (60 vs 60): the two files are identical because auth_ok is empty, so raw - ok = raw. This is NOT evidence that auth-fail-raw means 'failures'; it is a degenerate case. The the first scope evidence settles the semantics for both.",
+    "AUTHORITY RULE: the generator MUST use auth-fail.txt (45 / 60) for the 'credentials rejected' figure and MUST use auth-fail-raw.txt ONLY as smb_reachable (242 / 60), e.g. as the denominator in 'X of Y SMB-reachable hosts authenticated'. Never print 242 as a failure count. Rename it internally to smb_reachable to prevent the mistake recurring.",
+    "242 (SMB-reachable) of 296 live the first scope hosts; 60 of 81 in the second scope. The complement (54 / 21) are hosts with no responsive SMB, which matches the 54 / 21 nmap blocks in smb-security.txt lacking 'Host script results'."
+   ],
+   "yields": "smb_reachable: set[ip] (242 / 60)."
+  },
+  "working-creds.txt": {
+   "purpose": "The credential pairs that authenticated. EXISTS ONLY TO BE REDACTED -- it must never contribute a printable value.",
+   "grammar": "'<domain>\\\\<user>:<password>[ (Pwn3d!)]' one per line, trailing space. the first scope: 6 lines. the second scope: 0 lines (EMPTY).",
+   "python_rule": "m = re.match(r'^(?P<domain>[^\\\\]+)\\\\(?P<user>[^:]+):(?P<password>.*?)(?:\\s+\\((?P<pwned>Pwn3d!)\\))?\\s*$', line). Retain ONLY domain, user and the pwned flag. Emit password as the literal string '[REDACTED:password]'.",
+   "edge_cases": [
+    "the first scope contains 6 lines that are 3 distinct (domain, user) pairs x 2 forms, differing only by username capitalisation ('svc-scan' vs 'svc-scan') and domain form ('corp' vs 'corp.example'). Deduplicate case-insensitively to avoid claiming 6 working accounts when there is ONE account ('svc-scan') reached via 2 domain spellings.",
+    "'(Pwn3d!)' means the account has local-admin on that target. 3 of the 6 lines carry it. This justifies the 'Authenticated SMB check via valid domain credentials.' reliability string for the first scope only.",
+    "the second scope's file is 0 bytes -- no credential ever worked.",
+    "The same password also appears in plaintext in corp-va/access_notes.rtf. Neither source may reach a deliverable.",
+    "CONTEXT.md rule 4 is absolute: redact at parse time, not at render time."
+   ],
+   "yields": "working_accounts: list[(domain, user, is_admin)] -- 1 distinct account in the first scope, none in the second scope."
+  },
+  "password-policy.txt": {
+   "purpose": "netexec --pass-pol. Supplies the password policy of the account database each host exposes over SAMR -- the AD DOMAIN policy when the host is a domain controller, otherwise that host's LOCAL SAM policy. Backs weak-policy findings (lockout threshold, reversible-encryption flag, minimum length, maximum age). See the POLICY SCOPE edge case before attributing any of it to 'the domain'.",
+   "grammar": "Fixed-width netexec prefix + payload. Payload shapes, in order of appearance for a successful host:\n  '[*] <banner>'                                  (242 / 60 lines)\n  '[+] <domain>\\\\<user>:<password>'                (auth echo)\n  '[-] <domain>\\\\<user>...:<password> STATUS_*'    (auth failure, 225 / 300 lines)\n  '[+] Dumping password info for domain: <NAME>'   (START OF A POLICY BLOCK)\n  '<Key>: <Value>'                                 (top-level policy key, payload starts at col 65)\n  '   <Sub Flag>: <0|1>'                           (INDENTED sub-flag, payload starts at col 68)\n  ''                                               (blank payload = intra-block separator)\nThe keys, in emitted order: 'Minimum password length', 'Password history length', 'Maximum password age', <blank>, 'Password Complexity Flags', then SIX indented sub-flags, <blank>, 'Minimum password age', 'Reset Account Lockout Counter', 'Locked Account Duration', 'Account Lockout Threshold', 'Forced Log off Time'.",
+   "python_rule": "Iterate lines; maintain current_host = ip from the fixed-width prefix (lines for different hosts ARE INTERLEAVED because nxc runs threaded -- you cannot assume a contiguous block, so key everything by ip, never by position).\n  START:   re.match(r'^\\[\\+\\] Dumping password info for domain:\\s+(?P<domain>.+?)\\s*$', payload) -> policy[ip] = {'domain': ...}\n  SUBFLAG: re.match(r'^ {2,}(?P<key>[A-Za-z][A-Za-z ]+?):\\s*(?P<val>\\S.*?)\\s*$', payload)  -> policy[ip]['complexity_flags'][key] = val\n           TEST THIS FIRST -- a sub-flag also matches the top-level KV regex if you lstrip the payload.\n  KV:      re.match(r'^(?P<key>[A-Za-z][A-Za-z ]+?):\\s*(?P<val>\\S.*?)\\s*$', payload)       -> policy[ip][key] = val\nThe ONLY thing distinguishing a sub-flag from a top-level key is the 2-3 leading spaces in the payload. This is why the prefix must be removed by SLICING at column 65, not by a \\s+ regex.",
+   "edge_cases": [
+    "FIRST SCOPE HAS ONLY 10 POLICY BLOCKS (grep -c 'Dumping password info' = 10) out of 197 auth-OK hosts -- --pass-pol needs rights most hosts denied. SECOND SCOPE HAS ZERO. The generator must report policy coverage honestly (10 of 296 the first scope hosts, 0 of 81 the second scope) and must NOT extrapolate one host's policy to the estate. Of those 10, only 3 are AD-domain policies and they describe a single domain (see POLICY SCOPE below).",
+    "'Domain Password Store Cleartext: 1' is present on ALL TEN sampled the first scope hosts (10 of 10), consistent with the 'Password Complexity Flags: 010001' bit-string on those hosts. DOMAIN_PASSWORD_STORE_CLEARTEXT set means 'store passwords using reversible encryption' is enabled for that account database, which is a genuine finding. Report it as a CONFIGURATION observation read from the SAMR policy, not as a demonstrated credential compromise -- no password was decrypted and no reversibly-encrypted secret was retrieved during this assessment.",
+    "POLICY SCOPE -- DO NOT CONFLATE DOMAIN AND LOCAL SAM. The name in '[+] Dumping password info for domain: <NAME>' is the account DATABASE name, not necessarily an AD domain. Of the 10 the first scope blocks, only THREE are the AD domain policy -- 'THE-CLIENT', returned by the three domain controllers 198.51.100.10 (DC-02), 198.51.100.10 (DC-03) and 198.51.100.10 (DC-01). The other SEVEN return a database name equal to the host's own NetBIOS name (CAS-01, CAS-02, MBX-01, PAY-01, SEC-01, APP-01, DB-01) and are therefore LOCAL SAM policies of member servers. CLASSIFY with: is_domain_policy = (policy_name.lower() != netbios_name.lower()). Two consequences the generator must honour: (1) the three THE-CLIENT blocks are ONE domain policy sampled three times -- de-duplicate by policy name or the report will claim three separate domain-policy findings where there is one; (2) a local-SAM weakness on a member server must not be described as a domain-wide policy weakness. Note also that only 3 of the 5 hosts flagged (DC:True) returned a policy; 198.51.100.10 and 198.51.100.10 did not, so domain-policy coverage is 3 of 5 DCs, one distinct domain.",
+    "'Domain Password Store Cleartext: 1' was observed on the sampled hosts -- reversible encryption enabled is a genuine finding. Verify per host before reporting; do not assume.",
+    "Values are NOT all numeric: 'Minimum password age: None', 'Forced Log off Time: None', and durations render as free text '59 days 23 hours 53 minutes ' WITH A TRAILING SPACE. Always rstrip; never int() without a guard.",
+    "'Password Complexity Flags: 010001' is a bit-string, not a number -- keep it as a string (leading zero is significant).",
+    "Blank-payload lines occur INSIDE a block as separators; do not use a blank payload as an end-of-block sentinel.",
+    "Lines from different hosts interleave; key by ip."
+   ],
+   "yields": "password_policy: dict[ip -> {min_length, history_length, max_age, complexity_flags: {6 sub-flags}, min_age, reset_lockout_counter, locked_duration, lockout_threshold, forced_logoff}] -- 10 hosts the first scope (3 AD-domain policies covering 1 distinct domain, 7 local SAM), 0 the second scope."
+  },
+  "local-admins.txt": {
+   "purpose": "netexec --local-group Administrators. Enumerates local Administrators membership, backing excessive-privilege findings.",
+   "grammar": "Fixed-width netexec prefix + payload. Five payload classes:\n  BANNER      '[*] <os banner>'                                           242 / 60\n  AUTH ECHO   '[+] <domain>\\\\<user>:<password>'\n  PROGRESS    '[*] Enumerating with SAMRPC protocol' / '[*] Querying group: Administrators'   (noise; skip)\n  BLOCK START '[+] Enumerated users of local groups: Administrators'      9 blocks the first scope, 0 the second scope\n  MEMBER      '<SID> - <Display Name>'                                    66 rows the first scope over 9 hosts\n  ERROR       '[-] Error enumerating local groups: <reason>' or '[-] <creds> STATUS_*'   412 the first scope",
+   "python_rule": "  START:  payload == '[+] Enumerated users of local groups: Administrators'  -> open members[ip] = []\n  MEMBER: re.match(r'^(?P<sid>S-1-5-[0-9-]+)\\s+-\\s+(?P<name>.+?)\\s*$', payload) -> members[ip].append((sid, name))\n  ERROR:  re.match(r'^\\[-\\] Error enumerating local groups:\\s*(?P<reason>.+?)\\s*$', payload)\nKey by ip; lines interleave across hosts.",
+   "edge_cases": [
+    "DO NOT anchor the SID regex on 'S-1-5-21'. Real rows include well-known SIDs with a different shape, e.g. 'S-1-5-9 - ENTERPRISE DOMAIN CONTROLLERS', which occurs on 198.51.100.10, 198.51.100.10 and 198.51.100.10. Use r'S-1-5-[0-9-]+'. These three rows are precisely the difference between the correct total (66) and the 63 an 'S-1-5-21'-anchored parse returns; 63 is the signature of the regression.",
+    "Display names contain spaces and mixed case ('IT Support Group', 'Organization Management', 'Exchange Trusted Subsystem', 'app-svc Access', 'MSOL_<guid>'). The separator is ' - ' (space hyphen space); split on the FIRST occurrence only, since a name may itself contain a hyphen.",
+    "Two distinct '[-]' payload families share the prefix: credential failures ('[-] dom\\\\user:pass STATUS_*') and enumeration failures ('[-] Error enumerating local groups: rpc_s_access_denied'). Classify on the 'Error enumerating' literal, not on '[-]'.",
+    "Observed error reason: 'rpc_s_access_denied'. Treat any such host as NOT MEASURED, never as 'no local admins'.",
+    "COVERAGE IS LOW: only 9 hosts enumerated successfully in the first scope (of 197 auth-OK), 0 in the second scope. State this coverage figure in the report.",
+    "'[*] Enumerating with SAMRPC protocol' and '[*] Querying group: Administrators' share the '[*]' prefix with the OS BANNER. Distinguish them: a banner payload matches the auth-status BANNER regex (contains '(name:'); these do not."
+   ],
+   "yields": "local_admins: dict[ip -> list[(sid, display_name)]] (9 hosts / 66 rows the first scope; empty the second scope); local_admin_errors: dict[ip -> reason]."
+  },
+  "shares.txt": {
+   "purpose": "netexec --shares. Enumerates SMB shares and the effective permissions of the scanning account. Backs 'excessive share permissions' / writable-share findings.",
+   "grammar": "Fixed-width netexec prefix + payload. Payload classes:\n  BANNER    '[*] <os banner>'                      439 '[*]' lines the first scope = 242 OS banners + 197 progress lines; 60 the second scope (the second scope has 360 SMB lines in total, of which 60 are banners and 300 are errors)\n  AUTH      '[+] <domain>\\\\<user>:<password>'       197 the first scope\n  ERROR     '[-] <creds> STATUS_*'                  225 the first scope, 300 the second scope\n  HEADER    'Share           Permissions            Remark'   197 the first scope, 0 the second scope\n  RULE      '-----           -----------            ------'   (separator under the header)\n  SHARE ROW '<share><pad><permissions><pad><remark>'          1140 rows the first scope, 0 the second scope",
+   "python_rule": "Classify first: skip the payload if it lstrips to start with '[', or is blank, or is the header row, or startswith '-----' (rule).\nHEADER TEST, exactly: `payload.strip() == 'Share           Permissions            Remark'`. Compare the STRIPPED payload -- payloads are right-padded with trailing spaces, so an equality test against the unstripped payload matches nothing, all 197 header rows fall through to NOPERM, and you silently gain 197 bogus shares named 'Share'.\nDO NOT classify the header with startswith('Share'). THREE real share rows in the first scope have a NAME beginning with 'Share' and a prefix test discards them: 'Share_webapps' (198.51.100.10, no access), 'Shared floder' (198.51.100.10, READ,WRITE) and 'Share-Holders' (198.51.100.10, no access). Dropping 'Shared floder' would remove a WRITABLE share from the client deliverable. Compare against the exact literal, or anchor on the two-column-separated 'Share'+'Permissions'+'Remark' triple.\nThen parse the share row with a PERMISSION-TOKEN-ANCHORED regex (NOT fixed columns -- see edge_cases):\n    PERM   = re.compile(r'^(?P<share>\\S.*?)\\s+(?P<perm>READ,WRITE|READ|WRITE)(?P<acl> \\(ACL\\))?\\s*(?P<remark>.*?)\\s*$')\n    NOPERM = re.compile(r'^(?P<share>\\S.*?)(?:\\s{2,}(?P<remark>\\S.*?))?\\s*$')\nTry PERM first; fall back to NOPERM. The non-greedy share plus the closed permission vocabulary is what makes this correct.\nVALIDATED: this parser handles all 1140 the first scope share rows with ZERO failures, and correctly returns ('cert 2019', 'READ,WRITE', ''), ('HOST-21', 'READ,WRITE', ''), ('Virtual Hard Disks', 'READ,WRITE', ''), ('ERAMBA', 'READ,WRITE (ACL)', ''), ('EXCHDAG.corp.example', '', 'File share witness created for ...'), and ('e-Voucher Printer', '', 'e-Voucher Printer'). It also returns ('Shared floder', 'READ,WRITE', '') once the header test is corrected.",
+   "edge_cases": [
+    "DO NOT USE FIXED COLUMNS FOR THE PAYLOAD. The nominal layout is share[0:16], permissions[16:39], remark[39:], and it holds for most rows -- but 128 the first scope rows carry a share name of 16 characters or more (149 reach 15+), at which point the separator collapses, after which netexec collapses the separator to a single space and every downstream column shifts. A fixed-width parse mangles these into e.g. share='HOST-22', perm='p READ,WRITE'. It also undercounts READ shares by 7 (283 instead of 290) -- CONFIRMED by re-measurement.",
+    "SHARE NAMES CONTAIN SPACES: 'cert 2019', 'Virtual Hard Disks', 'e-Voucher Printer', 'Connect Paperless Driver', 'CRSA - Cards', 'Trade Finance 2', 'Kyocera PRN-01'. Splitting on whitespace is wrong.",
+    "SHARE NAMES CONTAIN NON-ASCII: many printer shares are Arabic (e.g. 'تطوير المنتجات', '2535dn KX الرقابة'). Open every file with encoding='utf-8' and render with a font that has Arabic coverage, or the PDF will show tofu. Do not transliterate or drop them.",
+    "PERMISSION VOCABULARY IS CLOSED: '', 'READ', 'WRITE', 'READ,WRITE', plus the two ACL-annotated forms 'WRITE (ACL)' and 'READ,WRITE (ACL)' (both on 198.51.100.10). RE-VERIFIED against all 1140 rows: no share NAME anywhere contains the substring 'READ' or 'WRITE', which is what makes the token-anchored regex unambiguous.",
+    "EMPTY PERMISSION IS THE MAJORITY CASE (762 of 1140 rows): the account could see the share listed but had no access. An empty permission means NO ACCESS, not 'unknown' -- but it is also not a finding.",
+    "EMPTY REMARK is common (296 rows) and is padded with trailing spaces, so the row ends in whitespace. rstrip everything.",
+    "The HEADER row appears once per successfully-enumerated host (197 in the first scope), so it is a reliable count of hosts whose shares were enumerated -- but ONLY when matched as the exact literal, not by a 'Share' prefix test (see python_rule). the second scope has ZERO header rows and ZERO share rows -- its shares.txt is banner+error only.",
+    "Writable shares are the finding: in the first scope, 86 rows are 'READ,WRITE', 1 is 'READ,WRITE (ACL)' and 1 is 'WRITE (ACL)' -- 88 rows granting write in total. Report the (ip, share) pairs, and note these permissions are those of the scanning account, not of Everyone."
+   ],
+   "yields": "shares: list[(ip, netbios_name, share_name, permissions, remark)] -- 1140 rows over 197 hosts the first scope; EMPTY the second scope."
+  },
+  "smb-security.txt": {
+   "purpose": "nmap --script smb-protocols,smb-security-mode,smb2-security-mode against live.txt. The authoritative, UNAUTHENTICATED evidence for SMBv1 support and SMB signing posture -- the two headline configuration findings.",
+   "grammar": "nmap normal output, one block per live host (296 / 81). Each block: host header, 'Host is up', blank, 'PORT STATE SERVICE', '445/tcp open microsoft-ds', blank, then 'Host script results:' and up to three NSE sub-blocks:\n  '| smb-security-mode: '     -> account_used / authentication_level / challenge_response / message_signing   (100 / 14 hosts)\n  '| smb-protocols: '         -> '|   dialects: ' then one indented dialect per line                          (242 / 60 hosts)\n  '| smb2-security-mode: '    -> '|   <dialect>: ' then one signing sentence                                  (242 / 60 hosts)\n'|_' prefixes the LAST line of each sub-block.",
+   "python_rule": "Per host block, detect sub-block starts with r'^\\|\\s+(smb-security-mode|smb-protocols|smb2-security-mode):\\s*$' and end the sub-block at the next line matching that same pattern or at a line not starting with '|'.\n  smb-security-mode KV:  re.match(r'^\\|[_ ]\\s+(?P<key>account_used|authentication_level|challenge_response|message_signing):\\s*(?P<val>.+?)\\s*$', line)\n  smb-protocols dialects: inside the smb-protocols sub-block ONLY, after the '|   dialects: ' line, take lines matching      r'^\\|[_ ]\\s{4,}(?P<dialect>\\S.*?)\\s*$'  -- note the 4+ space indent, which is deeper than the 'dialects:' line itself.\n  smb2-security-mode:    r'^\\|\\s{3}(?P<dialect>[0-9.]+):\\s*$' introduces the dialect, and the FOLLOWING line      r'^\\|[_ ]\\s+(?P<text>Message signing .+?)\\s*$' carries the verdict.\nDERIVED FLAGS:\n  smbv1_supported  = any dialect == 'NT LM 0.12 (SMBv1) [dangerous, but default]'\n  signing_required = 'Message signing enabled and required' in the smb2-security-mode text\n  signing_not_required = 'Message signing enabled but not required' in that text",
+   "edge_cases": [
+    "SCOPING BUG TO AVOID: a naive dialect regex also matches the smb2-security-mode dialect sub-headers, because '|   3.1.1: ' looks like a dialect line. The difference is the TRAILING COLON and the shallower (3-space) indent. A global dialect grep over the first scope returns 238 spurious '3.1.1: ', 3 spurious '3.0.2: ' and 1 spurious '2.1: '. You MUST scope dialect extraction to inside the smb-protocols sub-block and require NO trailing colon.",
+    "smb-security-mode IS AN SMBv1-ONLY SCRIPT and is therefore PRESENT ON EXACTLY THE SMBv1 HOSTS: 100 blocks in the first scope and 14 in the second scope, matching the 'NT LM 0.12 (SMBv1)' dialect count exactly. Its absence on a host is NOT a finding and its message_signing value must NOT be used as the estate-wide signing verdict -- use smb2-security-mode for that.",
+    "TWO SIGNING FIELDS, DIFFERENT MEANINGS. smb-security-mode 'message_signing' describes the SMBv1 stack and its vocabulary is NOT two-valued: the first scope has 'required' (80) and 'disabled (dangerous, but default)' (20); the second scope has 'required' (13) and a THIRD value, 'supported' (1). Treat the field as free text and do not assert a closed set. smb2-security-mode takes 'Message signing enabled and required' (205) or 'Message signing enabled but not required' (37) and describes SMB2/3. The headline signing finding is the SMB2/3 one (37 hosts).",
+    "CROSS-FILE AGREEMENT VERIFIED (use as a regression assertion): the 37 the first scope hosts with 'Message signing enabled but not required' are EXACTLY the 37 hosts with '(signing:False)' in auth-status.txt (symmetric difference empty), and equal the 37 in signing-summary.txt. Likewise the 100 SMBv1 hosts here EXACTLY equal the 100 '(SMBv1:True)' hosts in auth-status.txt. the second scope: 5 and 14 respectively, also exact.",
+    "54 the first scope blocks (and 21 the second scope) have NO 'Host script results:' section at all -- port 445 was closed/filtered. 296-242=54 and 81-60=21, matching the smb_reachable complement exactly. These hosts are NOT MEASURED for SMB; never report them as compliant.",
+    "Dialect strings are literal and include the bracketed annotation: 'NT LM 0.12 (SMBv1) [dangerous, but default]'. Match the 'NT LM 0.12' prefix rather than the whole string."
+   ],
+   "yields": "smb_posture: dict[ip -> {dialects: list[str], smbv1: bool, smb2_signing_required: bool, smb1_message_signing: str|None, account_used, authentication_level, challenge_response}] -- 242 hosts the first scope, 60 the second scope."
+  },
+  "signing-summary.txt": {
+   "purpose": "Two-line tally of the SMB signing posture, produced by the kameKi wrapper. Cross-check only.",
+   "grammar": "Two lines of `sort | uniq -c` output: '  <count> signing:False' and '  <count> signing:True'. the first scope: 37 / 205. the second scope: 5 / 55.",
+   "python_rule": "re.match(r'^\\s*(?P<count>\\d+)\\s+signing:(?P<value>True|False)\\s*$', line)",
+   "edge_cases": [
+    "Counts are over the 242 / 60 SMB-REACHABLE hosts (37+205=242, 5+55=60), NOT over live hosts. Do not present 205 as '205 of 296 hosts are compliant'.",
+    "Derive the figure from auth-status.txt or smb-security.txt and use this file only to assert agreement.",
+    "Leading whitespace from uniq -c is significant to a naive split; use the regex."
+   ],
+   "yields": "signing_tally: {'False': 37, 'True': 205} / {'False': 5, 'True': 55}. Cross-check only."
+  },
+  "nuclei.json": {
+   "purpose": "JSONL of nuclei template hits. The only source of application/protocol-layer findings with vendor-authored descriptions, impact, remediation and CVSS vectors -- i.e. the richest ready-made finding text in the whole dataset.",
+   "grammar": "JSON Lines: ONE complete JSON object per line, no enclosing array, no commas between lines. the first scope: 29 lines. the second scope: 10 lines.",
+   "python_rule": "findings = [json.loads(l) for l in open(f, encoding='utf-8') if l.strip()]\nExtract per record:\n  ip                 = rec.get('ip') or rec.get('host')\n  port               = see port_resolution below\n  template_id        = rec['template-id']\n  name               = rec['info']['name']\n  severity           = rec['info']['severity']                 # lowercase: 'high'|'medium'|...\n  description        = rec['info'].get('description', '')      # often ends with '\\n'\n  impact             = rec['info'].get('impact', '')\n  remediation        = rec['info'].get('remediation', '')\n  references         = rec['info'].get('reference', []) or []  # NOTE singular key, list value\n  tags               = rec['info'].get('tags', [])\n  cls                = rec['info'].get('classification') or {}\n  cve                = (cls.get('cve-id') or [None])[0]        # LOWERCASE, e.g. 'cve-2023-48795' -> .upper()\n  cwe                = (cls.get('cwe-id') or [None])[0]        # LOWERCASE, e.g. 'cwe-354' -> .upper()\n  cvss_vector        = cls.get('cvss-metrics')                 # e.g. 'CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N'\n  cvss_score         = cls.get('cvss-score')                   # float\n  evidence           = rec.get('extracted-results') or [rec.get('response')]\n  matched_at         = rec.get('matched-at')",
+   "port_resolution": "In THIS dataset every record has a non-empty 'port' (verified: 0 of 29 the first scope and 0 of 10 the second scope records are missing it), but the field is a STRING ('22', '445') not an int, and nuclei omits it for some template types. Resolution ladder the generator must implement anyway:\n  1. rec.get('port') if truthy -> int(rec['port'])\n  2. else parse the tail of rec['matched-at'] or rec['url'] with r':(\\d{1,5})(?:/|$)'  (both are 'ip:port' here, e.g. '198.51.100.10:22')\n  3. else, if rec['url'] has a scheme, map https->443, http->80\n  4. else emit port=None and render '-' rather than guessing.",
+   "edge_cases": [
+    "Records are NOT uniform: 'extractor-name' is present on only some records, and 'extracted-results' is absent on others. Use .get() everywhere.",
+    "info.severity is nuclei's own rating, lowercase. the first scope: 27 medium + 2 high. the second scope: 8 medium + 2 high. It does NOT always agree with the CONTEXT.md CVSS banding (e.g. CVE-2023-48795 carries cvss-score 5.9 = MEDIUM, consistent here). RULE: band on classification.cvss-score when present (per CONTEXT.md rule 5) and fall back to info.severity only when no score exists; if the two disagree, prefer the score and say so in the finding's insight.",
+    "'request' and 'response' can be very large (the CVE-2023-48795 record embeds a whole JavaScript payload) and 'request' may contain the raw probe. Never dump these verbatim into a client PDF; use 'extracted-results' (e.g. ['Vulnerable to Terrapin']) as the detection result.",
+    "Multi-line strings end with '\\n'; rstrip before rendering or the PDF gains stray blank lines.",
+    "cve-id and cwe-id are LISTS and are LOWERCASE. Upper-case them for display and handle the multi-CVE case.",
+    "rec['type'] is the protocol family: 'javascript' (26 / 8) and 'tcp' (3 / 2). There are no 'http' records in either scope, so nuclei contributed NO web-application findings -- a coverage gap the report should disclose alongside the empty web-cve-list.txt.",
+    "'timestamp' is RFC3339 with a +03:00 offset; parse with datetime.fromisoformat after trimming sub-microsecond digits if needed.",
+    "The file has no trailing newline guarantee; guard against a blank final line."
+   ],
+   "yields": "nuclei_findings: list[dict] with (ip, port, template_id, name, severity, cve, cwe, cvss_score, cvss_vector, description, impact, remediation, references, evidence) -- 29 the first scope, 10 the second scope."
+  },
+  "windows-cves.csv": {
+   "purpose": "Intended to carry WES-NG (Windows Exploit Suggester) missing-patch output derived from `systeminfo`.",
+   "grammar": "EMPTY (0 bytes) in BOTH scopes.",
+   "python_rule": "if os.path.getsize(f) == 0: windows_patch_coverage = 0.0  -- and set a report-wide caveat flag.",
+   "edge_cases": [
+    "0 bytes, not 'header only'. Do not attempt csv.DictReader on it without a size guard.",
+    "CONTEXT.md integrity rule 3 requires this to surface as an explicit coverage caveat: Windows patch-level assessment coverage is 0% in both scopes because systeminfo collection was blocked. Without it, no missing-KB finding can be made, and the CVE findings that DO appear come only from banner inference (which cannot see backported patches).",
+    "This makes the deliverable's HIGH counts an UPPER BOUND that requires host-level validation -- state that plainly."
+   ],
+   "yields": "Nothing. Sets caveat flag windows_patch_data_absent = True."
+  },
+  "web-cve-list.txt": {
+   "purpose": "Intended to carry web-application CVE findings.",
+   "grammar": "EMPTY (0 bytes) in BOTH scopes.",
+   "python_rule": "Size guard as above; set web_cve_data_absent = True.",
+   "edge_cases": [
+    "Empty despite 159 (the first scope) and 39 (the second scope) hosts exposing web ports, and despite nuclei having run. Combined with the absence of any nuclei record of type 'http', this means the web tier received port discovery only, not application-layer testing.",
+    "The report MUST NOT imply web applications were assessed. Recommend a follow-up authenticated web assessment."
+   ],
+   "yields": "Nothing. Sets caveat flag web_cve_data_absent = True."
+  },
+  "<supplied targets> (targets.txt is ABSENT)": {
+   "purpose": "Establish the 'Scanned IP Addresses' statistic (322 / 100) and, where a per-IP list is needed, the supplied target LIST.",
+   "grammar": "targets.txt is NOT in either raw directory (both discovery scans reference '-iL targets.txt' but it was not archived). FOUR independent in-band sources exist; all four agree.",
+   "python_rule": "COUNT -- use this precedence:\n  1. discovery.gnmap trailer: re.search(r'^# Nmap done at .* -- (\\d+) IP addresses \\((\\d+) hosts up\\)', text, re.M)\n       -> the first scope '322 IP addresses (296 hosts up)'; the second scope '100 IP addresses (81 hosts up)'.  PREFERRED.\n  2. Any netexec file's progress line: re.search(r'^Running nxc against (\\d+) targets', text, re.M)\n       -> 322 / 100. Present in ALL FOUR netexec files in BOTH scopes (8/8), so it is a robust corroborator.\n  3. len(live) + len(no_response) -> 296+26=322 ; 81+19=100.\n  4. The RTF list (below).\n\nLIST -- parse corp-va/access_notes.rtf:\n  raw = open('<root>/corp-va/access_notes.rtf', encoding='utf-8', errors='replace').read()\n  t = re.sub(r\"\\\\'([0-9a-fA-F]{2})\", lambda m: chr(int(m.group(1), 16)), raw)   # decode \\'xx escapes\n  t = re.sub(r'\\\\par[d]?\\b', '\\n', t); t = re.sub(r'\\\\line\\b', '\\n', t)\n  t = re.sub(r'\\\\[a-zA-Z]+-?\\d* ?', '', t).replace('{','').replace('}','')\n  i2, i1 = t.find('Scope-2'), t.find('Scope-1')       # NOTE: Scope-2 appears FIRST in the document (idx 1071 vs 2421)\n  second_list = re.findall(r'\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b', t[i2:i1])\n  first_list = re.findall(r'\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b', t[i1:])",
+   "edge_cases": [
+    "VERIFICATION PERFORMED AND PASSED: the RTF Scope-1 section yields EXACTLY 322 IPs (322 distinct, no duplicates) and the Scope-2 section EXACTLY 100 (100 distinct). Both match the required counts.",
+    "STRONGER RESULT: set(first_list) == set(live) | set(no_response) with EMPTY symmetric difference, and the same for the second scope. The RTF list is therefore a complete and exact reconstruction of targets.txt for both scopes.",
+    "SECTION ORDER TRAP: 'Scope-2' precedes 'Scope-1' in the document. Slicing t[find('Scope-1'):find('Scope-2')] returns an empty/negative range. Order the indices explicitly.",
+    "TWO STRAY IPs BEFORE THE FIRST SCOPE HEADING: '198.51.100.10' occurs twice in the preamble prose (scanner/jump-host reference). Slicing from the 'Scope-2' heading excludes them. A naive whole-file IP grep returns 424 tokens / 423 distinct = 322 + 100 + 1, which is the wrong answer. Always slice by heading.",
+    "THE RTF ALSO CONTAINS PLAINTEXT CREDENTIALS (an 'Authenticated va creds' block and a second 'cloneadmin' account). The parser must extract ONLY IP addresses from this file and must never surface any other substring. Do not log the stripped text.",
+    "Prefer source (1) for the printed count so the deliverable is derivable from the scan data alone; use the RTF only when a per-IP supplied list is genuinely needed (e.g. to enumerate non-responding targets by name)."
+   ],
+   "yields": "supplied_count: 322 / 100 ; supplied_list: list[str] of that length."
+  }
+ },
+ "reconciliation": {
+  "how_to_use": "The generator MUST run every assertion below at startup for the scope it is building, and ABORT with a clear message on any failure. These encode relationships that were verified empirically on 2026-09-24; a failure means either a parsing regression or a change in the raw data, and in both cases the deliverable would be wrong. Values are given as {the first scope, the second scope}.",
+  "assertions": [
+   {
+    "id": "A01",
+    "rule": "len(live) + len(no_response) == supplied_count",
+    "expected": {
+     "the first scope": "296 + 26 == 322",
+     "the second scope": "81 + 19 == 100"
+    },
+    "note": "Also assert the two sets are disjoint and their union equals the RTF supplied_list exactly."
+   },
+   {
+    "id": "A02",
+    "rule": "supplied_count from discovery.gnmap '# Nmap done' == supplied_count from 'Running nxc against N targets' == len(supplied_list from RTF)",
+    "expected": {
+     "the first scope": "322 == 322 == 322",
+     "the second scope": "100 == 100 == 100"
+    },
+    "note": "Four-way agreement; see spec['<supplied targets> ...']."
+   },
+   {
+    "id": "A03",
+    "rule": "number of 'Nmap scan report for' blocks in service-cves.txt == len(live), and the IP sets are equal",
+    "expected": {
+     "the first scope": "296",
+     "the second scope": "81"
+    },
+    "note": "Symmetric difference must be EMPTY. This is the assertion that disproves the 'missing host' hypothesis."
+   },
+   {
+    "id": "A04",
+    "rule": "count of port rows with state=='open' in service-cves.txt",
+    "expected": {
+     "the first scope": "2936",
+     "the second scope": "773"
+    },
+    "note": "Assert total matched port rows is 3015 / 784 and that the non-open remainder is 79 / 11, so a state-filter regression is caught."
+   },
+   {
+    "id": "A05",
+    "rule": "len([h for h in live if h has >=1 open port]) == len(live) - zero_port_hosts",
+    "expected": {
+     "the first scope": "295 (one zero-port host: 198.51.100.10)",
+     "the second scope": "81 (no zero-port hosts)"
+    },
+    "note": "Assert 198.51.100.10 is present in the output with an empty service list, not dropped."
+   },
+   {
+    "id": "A06",
+    "rule": "count of vulners tab-rows (any id) / of bare CVE- rows",
+    "expected": {
+     "the first scope": "6502 total, 2938 CVE",
+     "the second scope": "3933 total, 1526 CVE"
+    },
+    "note": "Guards the tab-separated ROW regex against whitespace-splitting regressions."
+   },
+   {
+    "id": "A07",
+    "rule": "len(distinct CVEs from vulners rows)",
+    "expected": {
+     "the first scope": "283",
+     "the second scope": "260"
+    },
+    "note": "NOT 324 / 260 -- see A08."
+   },
+   {
+    "id": "A08",
+    "rule": "set(service-cve-list.txt) == set(re.findall(r'CVE-\\d{4}-\\d{4,7}', service-cves.txt))",
+    "expected": {
+     "the first scope": "324 == 324",
+     "the second scope": "260 == 260"
+    },
+    "note": "And assert len(that set) - len(distinct bare-CVE-row CVEs) == 41 for the first scope and == 0 for the second scope, the difference being CVEs that occur only inside 'POSTGRESQL:CVE-...' ids."
+   },
+   {
+    "id": "A09",
+    "rule": "CVE-row severity banding (>=7.0 HIGH, 4.0-6.9 MEDIUM, <4.0 LOW)",
+    "expected": {
+     "the first scope": "1968 HIGH, 970 MEDIUM, 0 LOW",
+     "the second scope": "865 HIGH, 661 MEDIUM, 0 LOW"
+    },
+    "note": "Assert min(score) >= 5.0 over CVE ROWS ONLY (the mincvss=5.0 cut-off applies to CVE rows), so a LOW from this channel signals a parsing bug. Do NOT assert it over all vulners rows: 66 the first scope and 75 the second scope NON-CVE rows carry score 0.0."
+   },
+   {
+    "id": "A10",
+    "rule": "len(smb_reachable from auth-fail-raw.txt) == distinct '[*]' banner IPs in auth-status.txt == count of 'smb-protocols' blocks in smb-security.txt",
+    "expected": {
+     "the first scope": "242 == 242 == 242",
+     "the second scope": "60 == 60 == 60"
+    },
+    "note": "Triple agreement proving auth-fail-raw.txt is the SMB-reachable pool, not a failure list."
+   },
+   {
+    "id": "A11",
+    "rule": "set(auth_fail) == set(smb_reachable) - set(auth_ok)  AND  set(auth_ok) <= set(smb_reachable)",
+    "expected": {
+     "the first scope": "45 == 242 - 197",
+     "the second scope": "60 == 60 - 0"
+    },
+    "note": "THE assertion that prevents 242 ever being printed as a failure count."
+   },
+   {
+    "id": "A12",
+    "rule": "len(live) - len(smb_reachable) == number of smb-security.txt blocks WITHOUT 'Host script results:'",
+    "expected": {
+     "the first scope": "296 - 242 == 54",
+     "the second scope": "81 - 60 == 21"
+    },
+    "note": "Confirms the SMB non-measured population."
+   },
+   {
+    "id": "A13",
+    "rule": "set(hosts with 'Message signing enabled but not required' in smb-security.txt) == set(hosts with '(signing:False)' in auth-status.txt) == signing-summary.txt False count",
+    "expected": {
+     "the first scope": "37 == 37 == 37",
+     "the second scope": "5 == 5 == 5"
+    },
+    "note": "Symmetric difference must be EMPTY (verified). Assert signing True+False == len(smb_reachable): 37+205=242, 5+55=60."
+   },
+   {
+    "id": "A14",
+    "rule": "set(hosts with 'NT LM 0.12 (SMBv1)' dialect) == set(hosts with '(SMBv1:True)' in auth-status.txt) == count of 'smb-security-mode' blocks",
+    "expected": {
+     "the first scope": "100 == 100 == 100",
+     "the second scope": "14 == 14 == 14"
+    },
+    "note": "The third equality holds because smb-security-mode is an SMBv1-only script. Catches the dialect-scoping bug (a naive dialect grep inflates the first scope to 342)."
+   },
+   {
+    "id": "A15",
+    "rule": "len(web_hosts.txt) == len(distinct IPs on web.gnmap 'Ports:' lines)",
+    "expected": {
+     "the first scope": "159 == 159",
+     "the second scope": "39 == 39"
+    },
+    "note": "Also assert web_hosts is a subset of live."
+   },
+   {
+    "id": "A16",
+    "rule": "len(nuclei findings) and severity split",
+    "expected": {
+     "the first scope": "29 findings: 27 medium, 2 high",
+     "the second scope": "10 findings: 8 medium, 2 high"
+    },
+    "note": "Assert every record parses as JSON and that 0 records lack a resolvable port."
+   },
+   {
+    "id": "A17",
+    "rule": "share rows parse with zero failures; header rows == hosts enumerated",
+    "expected": {
+     "the first scope": "1140 share rows, 197 header rows, 0 parse failures",
+     "the second scope": "0 share rows, 0 header rows"
+    },
+    "note": "Assert permissions are drawn only from {'', 'READ', 'WRITE', 'READ,WRITE', 'WRITE (ACL)', 'READ,WRITE (ACL)'}; anything else means the fixed-width bug has returned. Expect EXACTLY 762 empty / 290 READ / 86 READ,WRITE / 1 WRITE (ACL) / 1 READ,WRITE (ACL) in the first scope, i.e. 88 rows granting write access. TWO distinct regressions are caught here: a fixed-width parse yields 283 READ instead of 290, and a header test written as startswith('Share') instead of an exact-literal match yields 1137 rows instead of 1140 and 85 READ,WRITE instead of 86 -- silently dropping the writable share 'Shared floder' on 198.51.100.10. Additionally assert that 'Share_webapps', 'Shared floder' and 'Share-Holders' all survive parsing."
+   },
+   {
+    "id": "A18",
+    "rule": "password-policy blocks and local-admin enumerations (coverage, not volume)",
+    "expected": {
+     "the first scope": "10 'Dumping password info' blocks; 9 'Enumerated users of local groups' blocks, 66 SID rows",
+     "the second scope": "0 and 0"
+    },
+    "note": "These are LOW-COVERAGE datasets. Assert the counts so the report's coverage percentages stay honest, and never extrapolate. 66 SID rows is the correct total; 63 is what an 'S-1-5-21'-anchored SID regex returns and signals that regression. Also assert that exactly 3 of the 10 the first scope policy blocks are AD-domain policies (policy name != host NetBIOS name) and that they collapse to ONE distinct domain name, so the report cannot claim three domain-policy findings."
+   },
+   {
+    "id": "A19",
+    "rule": "os.path.getsize(windows-cves.csv) == 0 and os.path.getsize(web-cve-list.txt) == 0",
+    "expected": {
+     "the first scope": "0 and 0",
+     "the second scope": "0 and 0"
+    },
+    "note": "If either becomes non-empty the caveat text about 0% Windows patch coverage and no web-app testing MUST be regenerated, not silently kept."
+   },
+   {
+    "id": "A20",
+    "rule": "the second scope authentication reality check: len(auth_ok) == 0 and os.path.getsize(working-creds.txt) == 0",
+    "expected": {
+     "the first scope": "197 and 240 bytes (non-empty)",
+     "the second scope": "0 and 0"
+    },
+    "note": "CONTEXT.md rule 3: if this holds for a scope, the Scan Profile for that scope MUST NOT say 'Authenticated'. Make the generator derive the profile label from this assertion rather than from a hard-coded string."
+   },
+   {
+    "id": "A21",
+    "rule": "every netexec file contains exactly one non-'SMB' line (the nxc progress bar) and every SMB line has a space at column 64",
+    "expected": {
+     "the first scope": "1 per file x 4 files",
+     "the second scope": "1 per file x 4 files"
+    },
+    "note": "Guards the fixed-width slice against a future netbios name >= 17 chars (current max: 15 the first scope, 16 the second scope)."
+   },
+   {
+    "id": "A22",
+    "rule": "no password substring from working-creds.txt or access_notes.rtf appears anywhere in any generated artefact",
+    "expected": {
+     "the first scope": "0 occurrences",
+     "the second scope": "0 occurrences"
+    },
+    "note": "Run as a post-generation grep over every produced file. CONTEXT.md rule 4 is non-negotiable; this is the only assertion that must be checked on the OUTPUT rather than the input."
+   }
+  ],
+  "derived_statistics_for_the_executive_vrms": {
+   "note": "Provided so the generator's arithmetic can be checked against an independent count. Risk scores follow CONTEXT.md: host risk = round(max CVSS on host * 100). All figures re-derived from the raw files on 2026-09-24 by an independent verification pass; share_rows and writable_share_rows reflect the corrected header-classification rule.",
+   "the first scope": {
+    "scanned_ip_addresses": 322,
+    "live_assets": 296,
+    "smb_reachable": 242,
+    "auth_ok": 197,
+    "auth_fail": 45,
+    "web_hosts": 159,
+    "open_ports": 2936,
+    "hosts_with_open_ports": 295,
+    "cve_rows": 2938,
+    "distinct_cves": 283,
+    "hosts_with_at_least_one_cve": 119,
+    "cve_high_rows": 1968,
+    "cve_medium_rows": 970,
+    "nuclei_findings": 29,
+    "smbv1_hosts": 100,
+    "signing_not_required_hosts": 37,
+    "null_auth_hosts": 164,
+    "domain_controllers": 5,
+    "share_rows": 1140,
+    "writable_share_rows": 88,
+    "local_admin_sid_rows": 66,
+    "hosts_with_shares_enumerated": 197
+   },
+   "the second scope": {
+    "scanned_ip_addresses": 100,
+    "live_assets": 81,
+    "smb_reachable": 60,
+    "auth_ok": 0,
+    "auth_fail": 60,
+    "web_hosts": 39,
+    "open_ports": 773,
+    "hosts_with_open_ports": 81,
+    "cve_rows": 1526,
+    "distinct_cves": 260,
+    "hosts_with_at_least_one_cve": 21,
+    "cve_high_rows": 865,
+    "cve_medium_rows": 661,
+    "nuclei_findings": 10,
+    "smbv1_hosts": 14,
+    "signing_not_required_hosts": 5,
+    "null_auth_hosts": 17,
+    "domain_controllers": 4,
+    "share_rows": 0,
+    "writable_share_rows": 0,
+    "local_admin_sid_rows": 0,
+    "hosts_with_shares_enumerated": 0
+   }
+  },
+  "methodology_caveats_to_propagate": [
+   "vulners infers CVEs from the BANNER VERSION only. It does not verify exploitability and does not model backported vendor patches. Every CVE finding requires host-level validation; the HIGH count is an upper bound.",
+   "--script-args mincvss=5.0 means no CVE below CVSS 5.0 was collected. The CVE channel cannot produce LOW findings and the totals are not a complete vulnerability count.",
+   "Windows patch-level (WES-NG) coverage is 0% in BOTH scopes because systeminfo collection was blocked (windows-cves.csv is empty).",
+   "No web-application testing was performed: web-cve-list.txt is empty and nuclei produced no 'http'-type findings in either scope. The web tier received port discovery only.",
+   "Scope-2 had ZERO successful SMB authentications (0 of 60 SMB-reachable hosts). Scope-2 results are effectively UNAUTHENTICATED and its Scan Profile must say so; its missing share/policy/local-admin data is a coverage gap, not a clean result.",
+   "Password-policy data exists for only 10 of 296 the first scope hosts and local-admin data for only 9; the second scope has neither. Do not extrapolate.",
+   "The *EXPLOIT* marker never attaches to a CVE row, so no claim of public-exploit availability can be made per-CVE from this data.",
+   "Password-policy results describe two different things and must be labelled as such: 3 blocks are the THE-CLIENT AD domain policy (one policy, sampled from 3 of 5 domain controllers) and 7 are local SAM policies of individual member servers. The reversible-encryption flag (DOMAIN_PASSWORD_STORE_CLEARTEXT) is set on all 10 sampled databases; this was read from the SAMR policy structure and no password was decrypted or recovered during the assessment.",
+   "Share permissions in this report are those held by the single scanning account, not by 'Everyone'. Write access is the permission that netexec's --shares probe reported for that account. NOTE: netexec's default write test determines writability by creating and then removing a temporary directory on the share; the archived output does not record whether --no-write-check was in force, so whether that probe ran cannot be established from this data. No file contents were opened, read or retrieved from any share during the assessment."
+  ]
+ }
+}

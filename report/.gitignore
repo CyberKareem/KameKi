@@ -1,0 +1,5 @@
+# Per-engagement inputs and outputs never belong in the repository.
+targets-*.txt
+kameki-expected*.py
+__pycache__/
+*.pyc
