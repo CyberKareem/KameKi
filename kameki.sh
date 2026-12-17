@@ -1399,7 +1399,7 @@ if [ "$RUN_SA" -eq 1 ]; then
 step "Stage 3  NSE vulnerability scripts"
 if is_done nse; then info "skipped (resume)"; else
   dim "targeting only discovered ports, $JOBS parallel workers"
-  : > "$RAW/nse-failed.txt"
+  : > "$RAW/nse-failed.txt"; : > "$RAW/nse-degraded.txt"
   # nmap's exit status was discarded, so a scan that crashed on every host
   # still reported "NSE vulnerable states 0  service CVEs 0" -- a tool failure
   # presented as a finding of absence. On a real engagement nmap segfaulted on
@@ -1409,15 +1409,39 @@ if is_done nse; then info "skipped (resume)"; else
   # was the usual cause of that crash. The script is gone, so there is one
   # script set and nothing to fall back to: a host either completes or is
   # recorded as a coverage gap.
+  # The same test the counting uses throughout: nmap's own footer, not the
+  # file's existence, because -oN creates the file before it scans anything.
+  nse_done(){ grep -qE '^#?[[:space:]]*Nmap done' "$1" 2>/dev/null; }
+
   nse_host(){
     local ip="$1" ports="$2" out="$RAW/nse/$1.txt" rc
     nmap -sV -Pn -n -p "$ports" --script "$NSE_SET" --script-timeout 90s \
          --host-timeout "$HOST_TIMEOUT" "$ip" -oN "$out" >/dev/null 2>&1
     rc=$?
-    # The same test the counting uses: nmap's own footer, not the file's
-    # existence, because -oN creates the file before it scans anything.
-    { [ "$rc" -eq 0 ] && grep -qE '^#?[[:space:]]*Nmap done' "$out" 2>/dev/null; } \
-      && return 0
+    { [ "$rc" -eq 0 ] && nse_done "$out"; } && return 0
+
+    # Exit 139 is a segmentation fault inside nmap, and it is a property of
+    # the script set and the nmap build rather than of the host: on one
+    # engagement it hit all 32 hosts and Stage 3 assessed nothing at all.
+    #
+    # The `safe` category is large and is the usual culprit, so a crashed host
+    # is retried once with `vuln` alone. That salvages real coverage from a
+    # run that would otherwise have none, and it also diagnoses: if the retry
+    # succeeds the crash is in `safe`, and if it crashes too the nmap or Lua
+    # build on this machine is broken and no profile change will help.
+    #
+    # A retried host is recorded as degraded, never as fully scanned, because
+    # it carries less coverage than the rest of the estate and the report has
+    # to say so.
+    if [ "$rc" -eq 139 ] && [ "$NSE_SET" != vuln ]; then
+      nmap -sV -Pn -n -p "$ports" --script vuln --script-timeout 90s \
+           --host-timeout "$HOST_TIMEOUT" "$ip" -oN "$out" >/dev/null 2>&1
+      rc=$?
+      if [ "$rc" -eq 0 ] && nse_done "$out"; then
+        printf '%s\n' "$ip" >> "$RAW/nse-degraded.txt"
+        return 0
+      fi
+    fi
     printf '%s\trc=%s\n' "$ip" "$rc" >> "$RAW/nse-failed.txt"
     return 0
   }
@@ -1449,8 +1473,17 @@ NSE_SCANNED=$(grep -lE '^#?[[:space:]]*Nmap done' "$RAW"/nse/*.txt 2>/dev/null \
               | wc -l | tr -d ' ')
 NSE_PRESENT=$(ls -1 "$RAW"/nse/*.txt 2>/dev/null | wc -l | tr -d ' ')
 NSE_PARTIAL=$(( NSE_PRESENT - NSE_SCANNED )); [ "$NSE_PARTIAL" -lt 0 ] && NSE_PARTIAL=0
+NSE_DEGRADED=$(cnt "$RAW/nse-degraded.txt")
 info "NSE vulnerable states $NSE_HITS   CVEs named by NSE $SVC_CVES"
 info "hosts nmap finished $NSE_SCANNED of $HOSTS_OPEN"
+if [ "$NSE_DEGRADED" -gt 0 ]; then
+  warn "$NSE_DEGRADED host(s) crashed on the full script set and were"
+  dim "re-scanned with the vuln category alone, so they carry LESS coverage"
+  dim "than the rest of the estate. They are listed in nse-degraded.txt."
+  dim "That the retry succeeded locates the crash in the safe category:"
+  dim "running the whole estate with PROFILE=quick gives every host the same"
+  dim "coverage as these, which is the comparable result."
+fi
 [ "$NSE_PARTIAL" -gt 0 ] && \
   warn "$NSE_PARTIAL host file(s) exist but carry no completion marker, so nmap died mid-scan"
 if [ "$NSE_SCANNED" -eq 0 ] && [ "$HOSTS_OPEN" -gt 0 ]; then
@@ -1459,8 +1492,12 @@ if [ "$NSE_SCANNED" -eq 0 ] && [ "$HOSTS_OPEN" -gt 0 ]; then
   dim "findings."
   [ "$NSE_PARTIAL" -gt 0 ] && \
     dim "$NSE_PARTIAL file(s) were created and then abandoned mid-scan."
-  dim "nmap exiting 139 is a segmentation fault. Narrow the script set with"
-  dim "PROFILE=quick, which uses the vuln category alone."
+  dim "nmap exiting 139 is a segmentation fault. Every crashed host was"
+  dim "already retried with the vuln category alone and crashed again, so"
+  dim "the nmap or Lua build on this machine is broken rather than the"
+  dim "script set being too wide. PROFILE=quick will not help. Check:"
+  dim "  nmap --script vuln -p 445 <one-host>     does nmap itself survive?"
+  dim "  nmap --version                           and which build is it?"
   if is_done nse; then
     dim ""
     dim "this stage was SKIPPED by RESUME=1 and its stored output is unusable."
