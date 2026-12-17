@@ -2368,6 +2368,26 @@ echo "**Windows credentials:** $CREDLBL  "
 echo "**Linux credentials:** $([ "$SSH_ON" -eq 1 ] && echo supplied || echo "not supplied")  "
 echo "**Evidence:** \`$RAW/\`"
 echo
+# The verdict belongs where a reader starts, not in a self-check section
+# after the findings. A run that authenticated nowhere produced a full
+# report with the caveat buried, and downstream it read as a clean estate.
+if [ "$AUTH_GATE" = fail ]; then
+  echo "---"
+  echo
+  echo "> ## This is not an authenticated assessment"
+  echo ">"
+  echo "> Credentials took effect on **${APCT}% of ${LIVE} live hosts**. Every"
+  echo "> credentialed check below reports zero because it never ran, not"
+  echo "> because the estate is clean. Patch level, configuration baseline,"
+  echo "> Active Directory posture and the exploit modules were **not"
+  echo "> assessed**, and the zeros against them are not findings of absence."
+  echo ">"
+  echo "> The hosts that refused the account, and the status code for each,"
+  echo "> are in \`$RAW/credentialed-coverage-gap.txt\`. Resolve"
+  echo "> authentication and re-run before this is used to evidence an"
+  echo "> authenticated internal scan."
+  echo
+fi
 echo "---"
 echo
 echo "## 1. Executive Summary"
@@ -2433,23 +2453,33 @@ echo "| Check | Method | Result |"
 echo "| --- | --- | --- |"
 [ "$RUN_SA" -eq 1 ]  && echo "| Windows patch level | WES-NG vs MSRC | $WIN_CVES CVEs, $WIN_CRIT critical |"
 [ "$RUN_SA" -eq 1 ]  && echo "| NSE vulnerability scripts | nmap \`$NSE_SET\` | $NSE_HITS vulnerable states |"
-echo "| Windows exploit modules | NetExec, 9 modules | $MOD_VULN vulnerable |"
-echo "| ADCS | NetExec adcs | $ADCS_H findings |"
-echo "| Kerberoasting | NetExec | $KERB_H accounts |"
-echo "| AS-REP roasting | NetExec | $ASREP_H accounts |"
-echo "| Delegation | NetExec | $DELEG_H findings |"
-echo "| LDAP signing | NetExec ldap-checker | $LDAPSIGN findings |"
+# This table is the one a reader scans to decide what was covered, so a
+# check that never ran must say so HERE and not only in a later section.
+# "ADCS | NetExec adcs | 0 findings" is read as "assessed, nothing found";
+# writing "not assessed" in the result column is the whole point of the
+# state tracking above.
+res(){ # count, unit, state
+  if state_is_measured "$3"; then echo "$1 $2"; else echo "**$(state_label "$3")**"; fi
+}
+MODS_ST=$([ "${MOD_NOTRUN:-0}" -lt "${MOD_TOTAL:-0}" ] && echo assessed || echo bannered)
+echo "| Windows exploit modules | NetExec, $MOD_TOTAL modules | $(res "$MOD_VULN" vulnerable "$MODS_ST") |"
+echo "| ADCS | NetExec adcs | $(res "$ADCS_H" findings "$ADCS_ST") |"
+echo "| Kerberoasting | NetExec | $(res "$KERB_H" accounts "$KERB_ST") |"
+echo "| AS-REP roasting | NetExec | $(res "$ASREP_H" accounts "$ASREP_ST") |"
+echo "| Delegation | NetExec --trusted-for-delegation | $(res "$DELEG_H" findings "$DELEG_ST") |"
+echo "| LDAP signing | NetExec ldap-checker | $(res "$LDAPSIGN" findings "$LDAPSIGN_ST") |"
+echo "| LDAP channel binding | NetExec connection banner | $LDAPCB host(s) present no LDAPS certificate |"
 echo "| SMB signing | NetExec | $NOSIGN unsigned |"
 echo "| SMBv1 | NetExec | $SMBV1 hosts |"
 echo "| Null sessions | NetExec | $NULLS hosts |"
-echo "| GPP credentials | NetExec | $GPP findings |"
-echo "| Config baseline | NetExec wcc | $WCC_FAIL failures |"
-echo "| Writable shares | NetExec | $WRITABLE |"
+echo "| GPP credentials | NetExec | $(res "$GPP" findings "$GPP_ST") |"
+echo "| Config baseline | NetExec wcc | $(res "$WCC_FAIL" failures "$WCC_ST") |"
+echo "| Writable shares | NetExec | $(res "$WRITABLE" shares "$SHARES_ST") |"
 echo "| TLS | $([ "$HAVE_TESTSSL" -eq 1 ] && echo testssl.sh || echo "nmap ssl scripts") | $TLS_ISSUES issues, $TLSN endpoints |"
 [ "$HAVE_NUCLEI" -eq 1 ] && echo "| Web applications | nuclei | C:$NC H:$NH M:$NM L:$NL |"
 [ "$HAVE_NUCLEI" -eq 0 ] && echo "| Web applications | **not assessed, nuclei absent** | - |"
 echo "| SNMP | onesixtyone | $SNMPN default strings |"
-echo "| End of life OS | nmap fingerprint | $EOL windows, $LINUX_EOL linux |"
+echo "| End of life OS | nmap committed fingerprint, or a 95%+ top guess | $EOL windows, $LINUX_EOL linux |"
 echo "| Linux inventory | SSH | $LINUX_OK hosts |"
 echo
 [ "$RUN_SA" -eq 1 ] && { echo "> **Validation note.** WES-NG infers missing patches from the installed hotfix"; \
