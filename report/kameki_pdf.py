@@ -5,6 +5,8 @@ Mirrors the Clone Systems house style: A4 landscape, CONFIDENTIAL footer left,
 """
 import os
 
+import branding
+
 from reportlab.lib.colors import Color, HexColor, black, white
 from reportlab.lib.utils import ImageReader
 from reportlab.lib.pagesizes import A4, landscape
@@ -26,7 +28,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 # It therefore needs a LIGHT cover ground, the inverse of the retired red-on-
 # dark mark, so the cover band below is white with a blue rule rather than a
 # dark slab.
-LOGO_PATH = os.path.join(_HERE, 'assets', 'ejabi-logo-2026.png')
+# Supplied by the operator, or absent. See branding.py.
+LOGO_PATH = branding.LOGO
 LOGO_W = 176.0
 LOGO_TOP_MARGIN = 30.0
 HEADER_H = 232.0
@@ -69,8 +72,8 @@ FONT_IS_BRAND = FONT == 'Selawik'
 # Sampled from the 2026 wordmark: #0A0E1A is 11.0% of its pixels and #2851FF
 # is 6.4%. Everything that was teal (#22485a) is now brand black, and the blue
 # is the single accent.
-BRAND_BLACK = HexColor('#0A0E1A')
-BRAND_BLUE = HexColor('#2851FF')
+BRAND_BLACK = HexColor(branding.BRAND_DARK)
+BRAND_BLUE = HexColor(branding.BRAND_ACCENT)
 ACCENT = BRAND_BLUE
 
 INK = BRAND_BLACK
@@ -84,11 +87,11 @@ SEV = {
     'LOW': BRAND_BLUE,
 }
 
-CONTACT_EMAIL = 'info@ejabi.ai'
-FIRM = 'Ejabi'
+CONTACT_EMAIL = branding.CONTACT_EMAIL
+FIRM = branding.FIRM
 # The cover closes with a route back to the firm rather than an individual
 # byline. No assessor name appears in the deliverables or in their metadata.
-CONTACT_LEAD = 'For questions or clarifications, please contact us at '
+CONTACT_LEAD = branding.CONTACT_LEAD
 
 
 def sw(text, font, size):
@@ -165,9 +168,9 @@ class Report:
         self.c = DeferredCanvas(path, pagesize=(PAGE_W, PAGE_H),
                                 pageCompression=1, owner=self)
         self.c.setTitle(f'{org} - {title}')
-        self.c.setAuthor(FIRM)
+        self.c.setAuthor(FIRM or 'kameKi')
         self.c.setSubject(f'{org} Vulnerability Assessment')
-        self.c.setCreator(f'{FIRM} ({CONTACT_EMAIL})')
+        self.c.setCreator(f'{FIRM} ({CONTACT_EMAIL})'.strip() if FIRM or CONTACT_EMAIL else 'kameKi')
         self.page = 0
         self.y = PAGE_H - MARGIN_T
         self._running_head = None
@@ -198,16 +201,25 @@ class Report:
         # One centred line in two colours, so the address carries the brand
         # accent. drawCentredString would centre each segment on its own, so
         # the pair is measured and drawn from a computed left edge instead.
-        size = 9.5
-        lead_w = sw(CONTACT_LEAD, FONT, size)
-        mail_w = sw(CONTACT_EMAIL, FONT_B, size)
-        x = cx - (lead_w + mail_w) / 2.0
-        c.setFont(FONT, size)
-        c.setFillColor(MUTED)
-        c.drawString(x, MARGIN_B + 10, CONTACT_LEAD)
-        c.setFont(FONT_B, size)
-        c.setFillColor(ACCENT)
-        c.drawString(x + lead_w, MARGIN_B + 10, CONTACT_EMAIL)
+        # Only drawn when the operator has configured an address. An
+        # unbranded report should not carry an empty invitation to contact
+        # nobody, and a stray "contact us at" with nothing after it reads as
+        # a rendering fault.
+        if CONTACT_EMAIL:
+            size = 9.5
+            lead_w = sw(CONTACT_LEAD, FONT, size)
+            mail_w = sw(CONTACT_EMAIL, FONT_B, size)
+            x = cx - (lead_w + mail_w) / 2.0
+            c.setFont(FONT, size)
+            c.setFillColor(MUTED)
+            c.drawString(x, MARGIN_B + 10, CONTACT_LEAD)
+            c.setFont(FONT_B, size)
+            c.setFillColor(ACCENT)
+            c.drawString(x + lead_w, MARGIN_B + 10, CONTACT_EMAIL)
+        elif FIRM:
+            c.setFont(FONT, 9.5)
+            c.setFillColor(MUTED)
+            c.drawCentredString(cx, MARGIN_B + 10, FIRM)
         c.showPage()
         self.kinds.append('cover')
         self.y = PAGE_H - MARGIN_T

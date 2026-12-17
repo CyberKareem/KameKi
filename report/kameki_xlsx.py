@@ -1,4 +1,5 @@
 """Remediation workbook writer, styled to match the Clone Systems deliverable."""
+import branding
 from openpyxl import Workbook
 from openpyxl.worksheet.cell_range import MultiCellRange
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -8,7 +9,7 @@ from openpyxl.utils import get_column_letter
 # black #0A0E1A. Severity red and orange stay as they are, because they carry
 # meaning rather than brand.
 # Header rows carry the brand blue with white type, matching the PDF tables.
-BLUE = 'FF2851FF'
+BLUE = 'FF' + branding.BRAND_ACCENT.lstrip('#').upper()
 GREY = 'FFDDDDDD'
 RED = 'FFF90101'
 ORANGE = 'FFF88D24'
@@ -31,7 +32,7 @@ F_GREY = PatternFill('solid', fgColor=GREY)
 # and get the real thing on any Windows or Mac Office host. (The PDFs cannot:
 # they must embed, so they use Selawik, Microsoft's metric-compatible open
 # substitute. See kameki_pdf.py.)
-ARIAL = 'Segoe UI'
+ARIAL = branding.WORKBOOK_FONT
 THIN = Side(style='thin', color='FFB0B0B0')
 BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
 
