@@ -263,6 +263,23 @@ Environment variables, all optional.
 | `DEPTH_WARN` | `3` | authenticated findings per host below which the self check warns |
 | `RESUME` | `0` | set to `1` to skip completed stages |
 | `MSRC_MONTHS` | `6` | months of Microsoft patch data to compile |
+| `MIN_AUTH_PCT` | `1` | floor for credentialed coverage, as a percentage of live hosts. Below it the run fails the coverage gate and exits 3. Set `0` when an unauthenticated sweep is what you actually want |
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | the run completed |
+| `1` | it could not start: missing core tool, not root, bad scope file |
+| `3` | it ran, but credentialed coverage fell below `MIN_AUTH_PCT` |
+
+Exit 3 still writes the report and the evidence. A failed coverage gate is a
+result worth keeping, not a crash — but this tool exists to produce an
+*authenticated* assessment, and a run that authenticated nowhere should be
+detectable by whatever called it rather than reading downstream as a clean
+estate. `credentialed-coverage-gap.txt` names each host that refused the
+account and the status code behind it, which is what an assessor needs to
+document rather than omit.
 
 ---
 
@@ -338,7 +355,16 @@ kameki-raw-<date>/       evidence
 ├── attack-paths.txt     correlated attack paths
 ├── auth-ok.txt          hosts where credentials worked
 ├── auth-fail.txt        hosts with no authenticated assessment
+├── credentialed-coverage-gap.txt
+│                        each unreachable host and the status code that
+│                        explains it, for the coverage a QSA expects to see
+│                        documented rather than omitted
 ├── no-response.txt      targets that never responded
+├── mods-state.txt       per exploit module: assessed, or why it was not
+├── nse-degraded.txt     hosts re-scanned with a narrower script set after
+│                        nmap crashed, so they carry less coverage
+├── eol-os.txt           <ip>TAB<evidence>, from nmap's committed answer or a
+│                        95%+ top guess, never the tail of a guess list
 ├── windows-cves.csv     WES-NG findings per host
 ├── sysinfo/             raw systeminfo per host
 ├── nse/                 nmap NSE output per host
@@ -354,32 +380,6 @@ kameki-raw-<date>/       evidence
 The report opens with the two axes that determine whether anything below it
 is trustworthy, then attack paths, actively exploited CVEs, and the highest
 risk hosts. Coverage gaps are a section of their own, not a footnote.
-
----
-
-## kameki-validate.py
-
-Optional companion. Audits a finished report, or compares two.
-
-```bash
-# audit a vendor report you were handed
-./kameki-validate.py --clone report.pdf -o validation.md
-
-# audit a KameKi run
-./kameki-validate.py --kameki kameki-raw-2026-09-23/ -o audit.md
-
-# compare them against the same scope
-./kameki-validate.py --clone report.pdf --kameki kameki-raw-2026-09-23/ \
-                     --scope targets.txt -o comparison.md
-```
-
-Parses Greenbone PDF or CSV exports and KameKi evidence directories.
-Reports breadth, depth, detection method breakdown, CVE age distribution,
-and in comparison mode the CVE overlap in both directions, including what
-KameKi missed that the other tool caught.
-
-The Escalation Summary section produces copy-ready statements of fact, every
-number reproducible by rerunning the tool.
 
 ---
 
@@ -559,7 +559,7 @@ so the evidence is printed rather than asserted.
 ./tests/run-all.sh
 ```
 
-Six suites, no root and no network. Each one slices the real functions out of
+Nine suites, no root and no network. Each one slices the real functions out of
 `kameki.sh` with `sed` and drives them against stubs, so what is tested is
 what ships rather than a copy that drifts.
 
@@ -570,6 +570,9 @@ what ships rather than a copy that drifts.
 | `tests/win-facts.sh` | the registry read, against a stubbed NetExec: hexadecimal `REG_DWORD` revisions, the transport ladder when EDR blocks command execution, and a partial read that must be refused rather than completed with a placeholder |
 | `tests/protocol-targets.sh` | per-protocol target lists and the Stage 4 wall-clock cap |
 | `tests/bundle-archive.sh` | that the offline bundle opens with tools every box already has, and still accepts the older zstd bundles |
+| `tests/nxc-state.sh` | that a NetExec output file is classified before it is counted: a crash, a placeholder, a connection banner and real module output are five different states, not one number |
+| `tests/counting-honesty.sh` | each number this tool previously got wrong, with the old behaviour asserted alongside the new: LDAP signing read from a banner, an invalid module counted as a finding, exploit modules called clear without running, end-of-life taken from a guess tail, a `[+]` taken for a logon, and risk scored on an unanchored IP |
+| `tests/package-manager.sh` | that the installer selects apt, dnf, yum, zypper, pacman or apk, names each distribution's own packages, and makes no direct apt-get call outside the Debian bundle path |
 
 Each suite was checked by reintroducing the bug it exists to catch and
 confirming it fails. A test that cannot fail is not a test.
@@ -578,7 +581,9 @@ confirming it fails. A test that cannot fail is not a test.
 
 ## Requirements
 
-Linux. Tested on Ubuntu and Debian.
+Linux. Developed on Ubuntu and Debian; `install` also drives dnf, yum,
+zypper, pacman and apk, and says which it picked. A host with none of those
+is told what to install by hand rather than failing partway through.
 
 Core: `nmap`, `nxc` (NetExec), `python3`, `jq`, `awk`.
 

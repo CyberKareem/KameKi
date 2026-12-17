@@ -41,6 +41,9 @@ echo "python: $(python3 --version 2>&1)"
 
 run "bash syntax"               bash -n "$SRC"
 run "Stage 3 failure report"    bash tests/nse-failure.sh
+run "nxc output state"          bash tests/nxc-state.sh
+run "counting honesty"          bash tests/counting-honesty.sh
+run "package manager"           bash tests/package-manager.sh
 run "bundle archive"            bash tests/bundle-archive.sh
 run "win_facts registry read"   bash tests/win-facts.sh
 run "MSRC patch engine"         python3 tests/msrc.py
