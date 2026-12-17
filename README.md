@@ -383,32 +383,6 @@ risk hosts. Coverage gaps are a section of their own, not a footnote.
 
 ---
 
-## kameki-validate.py
-
-Optional companion. Audits a finished report, or compares two.
-
-```bash
-# audit a vendor report you were handed
-./kameki-validate.py --clone report.pdf -o validation.md
-
-# audit a KameKi run
-./kameki-validate.py --kameki kameki-raw-2026-09-23/ -o audit.md
-
-# compare them against the same scope
-./kameki-validate.py --clone report.pdf --kameki kameki-raw-2026-09-23/ \
-                     --scope targets.txt -o comparison.md
-```
-
-Parses Greenbone PDF or CSV exports and KameKi evidence directories.
-Reports breadth, depth, detection method breakdown, CVE age distribution,
-and in comparison mode the CVE overlap in both directions, including what
-KameKi missed that the other tool caught.
-
-The Escalation Summary section produces copy-ready statements of fact, every
-number reproducible by rerunning the tool.
-
----
-
 ## Limitations
 
 Stated plainly, because a scanner that oversells itself is the problem this
