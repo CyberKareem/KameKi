@@ -342,8 +342,71 @@ gcnt(){ local n; n=$(grep -c "$@" 2>/dev/null | head -1 | tr -cd '0-9'); echo "$
 gcnti(){ local n; n=$(grep -ci "$@" 2>/dev/null | head -1 | tr -cd '0-9'); echo "${n:-0}"; }
 gcntE(){ local n; n=$(grep -cE "$@" 2>/dev/null | head -1 | tr -cd '0-9'); echo "${n:-0}"; }
 gcntiE(){ local n; n=$(grep -ciE "$@" 2>/dev/null | head -1 | tr -cd '0-9'); echo "${n:-0}"; }
+# count lines that do NOT match. -c with -v is portable; -q with -v is not.
+gcntvE(){ local n; n=$(grep -cvE "$@" 2>/dev/null | head -1 | tr -cd '0-9'); echo "${n:-0}"; }
 # grep -cve counts NON-matching lines; used for 'non-blank line count'
 nblines(){ local n; n=$(grep -cve '^[[:space:]]*$' "$1" 2>/dev/null | head -1 | tr -cd '0-9'); echo "${n:-0}"; }
+
+# ---------------------------------------------------------------------
+#  Did a check actually run?
+#
+# Counting matches in a NetExec output file answers "how many hits", never
+# "did this check look". Those are different questions and the file cannot be
+# told apart by a match count: a module that crashed, one that was never
+# attempted, and one that ran and found nothing all yield zero.
+#
+# Reporting the first two as zero states an absence of findings where there
+# was an absence of looking. On a real engagement that printed nine exploit
+# modules as "clear" and an estate-wide "config failures 0" when SMB
+# authentication had failed on every host and not one module had evaluated
+# anything.
+#
+# Stage 3 already makes this distinction for nmap. nxc_state generalises it.
+# Echoes exactly one of:
+#   missing    - no file
+#   skipped    - kameKi never attempted it (no target answered)
+#   crashed    - nxc rejected the invocation or died
+#   bannered   - nxc connected but produced no module output, which on an
+#                authenticated module means the credential never took
+#   assessed   - there is real module output, so a count means something
+nxc_state(){
+  local f="$1"
+  [ -f "$f" ] || { echo missing; return 0; }
+  [ -s "$f" ] || { echo bannered; return 0; }
+  if grep -qiE '^usage: nxc|nxc: error:|^Traceback \(most recent call last\)' "$f" 2>/dev/null; then
+    echo crashed; return 0
+  fi
+  # kameKi's own placeholders, written when a protocol had no target at all.
+  if grep -qiE 'no live host answered|no SMB host in scope' "$f" 2>/dev/null; then
+    echo skipped; return 0
+  fi
+  # Strip every line NetExec emits regardless of what the module did: the
+  # connection banner, the credential verdict, and the progress bar. Whatever
+  # survives is module output.
+  #
+  # Counted rather than tested with `grep -vq`, because implementations
+  # disagree on what -q means alongside -v: GNU grep exits 0 when a line fails
+  # to match, ugrep exits on whether anything matched, so the same file
+  # classifies differently on two machines. A count has one meaning everywhere.
+  local other
+  other=$(gcntvE '\[\*\]|\[-\]|Running nxc against|^[[:space:]]*$' "$f")
+  if [ "$other" -gt 0 ]; then echo assessed; else echo bannered; fi
+}
+
+# True when a state means the check produced a usable verdict.
+state_is_measured(){ [ "$1" = assessed ]; }
+
+# How to render a count whose check may not have run. Keeps the numeric
+# variable numeric for arithmetic, and gives the report a word for the rest.
+state_label(){
+  case "$1" in
+    assessed) echo "" ;;
+    crashed)  echo "not assessed (the check crashed)" ;;
+    skipped)  echo "not assessed (no target in scope)" ;;
+    missing)  echo "not assessed (no output file)" ;;
+    *)        echo "not assessed (no credentialed session)" ;;
+  esac
+}
 pool(){ while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.2; done; "$@" & }
 finish(){ wait; }
 is_done(){ [ "$RESUME" = "1" ] && [ -f "$RAW/.done-$1" ]; }
@@ -497,6 +560,75 @@ llm_ask(){
 # =====================================================================
 #  install
 # =====================================================================
+# ---------------------------------------------------------------------
+#  Package manager abstraction
+#
+#  The installer hardcoded apt-get and dpkg, so on anything that is not
+#  Debian-family it ran apt-get, failed with "command not found", and reported
+#  a degraded install without saying why. PCI estates are frequently RHEL
+#  family, so "install it on the jump host you were given" could not be done
+#  at all there.
+#
+#  Package NAMES differ as much as the managers. Each entry below is the name
+#  on that distribution, or empty where no package exists and the tool has to
+#  come from pip or a release binary.
+pkg_mgr(){
+  if   command -v apt-get >/dev/null 2>&1; then echo apt
+  elif command -v dnf     >/dev/null 2>&1; then echo dnf
+  elif command -v yum     >/dev/null 2>&1; then echo yum
+  elif command -v zypper  >/dev/null 2>&1; then echo zypper
+  elif command -v pacman  >/dev/null 2>&1; then echo pacman
+  elif command -v apk     >/dev/null 2>&1; then echo apk
+  else echo none; fi
+}
+
+pkg_names(){ # manager -> the system package set for that distribution
+  case "$1" in
+    apt)    echo "nmap jq gawk curl git zstd unzip python3-pip pipx onesixtyone poppler-utils" ;;
+    dnf|yum) echo "nmap jq gawk curl git zstd unzip python3-pip pipx poppler-utils" ;;
+    zypper) echo "nmap jq gawk curl git zstd unzip python3-pip python3-pipx poppler-tools" ;;
+    pacman) echo "nmap jq gawk curl git zstd unzip python-pip python-pipx poppler" ;;
+    apk)    echo "nmap jq gawk curl git zstd unzip py3-pip py3-pipx poppler-utils" ;;
+    *)      echo "" ;;
+  esac
+}
+
+pkg_update(){
+  case "$1" in
+    apt)     apt-get update -qq ;;
+    dnf)     dnf -q makecache ;;
+    yum)     yum -q makecache ;;
+    zypper)  zypper --non-interactive --quiet refresh ;;
+    pacman)  pacman -Sy --noconfirm >/dev/null 2>&1 ;;
+    apk)     apk update >/dev/null 2>&1 ;;
+    *)       return 1 ;;
+  esac
+}
+
+pkg_install(){ # manager, then one or more package names
+  local m="$1"; shift
+  case "$m" in
+    apt)     apt-get install -y -qq "$@" >/dev/null 2>&1 ;;
+    dnf)     dnf install -y -q "$@" >/dev/null 2>&1 ;;
+    yum)     yum install -y -q "$@" >/dev/null 2>&1 ;;
+    zypper)  zypper --non-interactive --quiet install "$@" >/dev/null 2>&1 ;;
+    pacman)  pacman -S --noconfirm --needed "$@" >/dev/null 2>&1 ;;
+    apk)     apk add --quiet "$@" >/dev/null 2>&1 ;;
+    *)       return 1 ;;
+  esac
+}
+
+# onesixtyone is packaged on Debian only; everywhere else SNMP sweeping is
+# simply unavailable rather than silently assumed present.
+pkg_note(){
+  case "$1" in
+    apt) : ;;
+    none) : ;;
+    *) dim "onesixtyone is not packaged here; SNMP default-string sweeping"
+       dim "will be skipped unless you install it by hand" ;;
+  esac
+}
+
 cmd_install(){
   local BUNDLE=""
   while [ $# -gt 0 ]; do
@@ -556,30 +688,42 @@ cmd_install(){
 
   # Check the two egress paths the online install needs before using them.
   if net_open archive.ubuntu.com 80 || net_open deb.debian.org 80 \
-     || net_open security.ubuntu.com 80; then :; else
-    warn "no outbound access to the distribution mirrors on port 80"
+     || net_open security.ubuntu.com 80 || net_open mirrors.fedoraproject.org 443 \
+     || net_open cdn.redhat.com 443 || net_open pypi.org 443; then :; else
+    warn "no outbound access to the distribution mirrors"
     dim "package installation will fail here. build a bundle where you do"
     dim "have internet, then carry it in:"
     dim "  sudo $0 bundle"
     dim "  sudo $0 install --bundle <file>"
     DEGRADED=1
   fi
+  local PM; PM=$(pkg_mgr)
+  if [ "$PM" = none ]; then
+    err "no supported package manager found"
+    dim "kameki installs through apt, dnf, yum, zypper, pacman or apk."
+    dim "Install these by hand and re-run doctor:"
+    dim "  nmap jq gawk curl git python3-pip"
+    dim "  pip3 install netexec wesng"
+    exit 1
+  fi
+  info "package manager: $PM"
+  pkg_note "$PM"
+
   info "updating package lists"
-  apt-get update -qq || { warn "apt update had errors"; DEGRADED=1; }
+  pkg_update "$PM" || { warn "package list update had errors"; DEGRADED=1; }
 
   info "installing system packages"
-  # One apt-get call for the whole set is all-or-nothing when a name will not
-  # resolve, and returns a single exit code when one download fails. Either way
-  # the old code warned once and moved on, so a missing package was only
-  # discovered later by doctor. Retry individually and name what is missing.
-  local -a SYS_PKGS=(nmap jq gawk curl git zstd unzip python3-pip pipx
-                     onesixtyone poppler-utils)
+  # One call for the whole set is all-or-nothing when a name will not resolve,
+  # and returns a single exit code when one download fails. Either way the old
+  # code warned once and moved on, so a missing package was only discovered
+  # later by doctor. Retry individually and name what is missing.
+  local -a SYS_PKGS
+  read -r -a SYS_PKGS <<< "$(pkg_names "$PM")"
   local MISSING_PKGS="" pkg
-  if ! apt-get install -y -qq "${SYS_PKGS[@]}" >/dev/null 2>&1; then
+  if ! pkg_install "$PM" "${SYS_PKGS[@]}"; then
     warn "bulk package install failed, retrying one at a time"
     for pkg in "${SYS_PKGS[@]}"; do
-      apt-get install -y -qq "$pkg" >/dev/null 2>&1 \
-        || MISSING_PKGS="$MISSING_PKGS $pkg"
+      pkg_install "$PM" "$pkg" || MISSING_PKGS="$MISSING_PKGS $pkg"
     done
   fi
   if [ -n "$MISSING_PKGS" ]; then
@@ -1033,10 +1177,23 @@ MISS=0
 chk(){ if command -v "$1" >/dev/null 2>&1; then printf "    %-14s ok\n" "$1"; return 0
        else printf "    %-14s MISSING  ->  %s\n" "$1" "$2"; return 1; fi }
 
-chk nmap   "sudo apt install nmap -y"                               || MISS=1
+# The hint has to name a command the operator can actually run. It said
+# "sudo apt install" on every distribution, which is no help on the RHEL-family
+# hosts PCI estates tend to standardise on.
+_PM=$(pkg_mgr)
+case "$_PM" in
+  apt)    _INST="sudo apt install -y" ;;
+  dnf)    _INST="sudo dnf install -y" ;;
+  yum)    _INST="sudo yum install -y" ;;
+  zypper) _INST="sudo zypper install -y" ;;
+  pacman) _INST="sudo pacman -S --needed" ;;
+  apk)    _INST="sudo apk add" ;;
+  *)      _INST="install with your package manager:" ;;
+esac
+chk nmap   "$_INST nmap"                                            || MISS=1
 chk nxc    "pipx install git+https://github.com/Pennyw0rth/NetExec"  || MISS=1
-chk jq     "sudo apt install jq -y"                                  || MISS=1
-chk python3 "sudo apt install python3 -y"                            || MISS=1
+chk jq     "$_INST jq"                                              || MISS=1
+chk python3 "$_INST python3"                                        || MISS=1
 [ "$MISS" -eq 1 ] && { err "Install the core tools above, then re-run."; exit 1; }
 
 # --- optional components
@@ -1164,23 +1321,85 @@ awk '/Ports:/{ip=$2; ports="";
     "$RAW/services.gnmap" 2>/dev/null > "$RAW/ports/map.txt" || true
 HOSTS_OPEN=$(cnt "$RAW/ports/map.txt")
 TOTAL_PORTS=$(awk '{n=split($2,a,","); s+=n} END{print s+0}' "$RAW/ports/map.txt" 2>/dev/null)
-grep -E '^Nmap scan report|^Running:|^OS details:|^Service Info:' "$RAW/services.txt" > "$RAW/os-inventory.txt" 2>/dev/null || true
-grep -iE 'Windows (XP|Vista|7|8|2003|2008|2012)|Ubuntu (1[0-6]|18)\.|CentOS [5-7]|Debian [5-9] ' \
-     "$RAW/services.txt" > "$RAW/eol-os.txt" 2>/dev/null || true
-EOL=$(cnt "$RAW/eol-os.txt")
+grep -E '^Nmap scan report|^Running:|^OS details:|^Service Info:|^Aggressive OS guesses:' \
+     "$RAW/services.txt" > "$RAW/os-inventory.txt" 2>/dev/null || true
+# End-of-life detection, attributed per host and read only from the answer
+# nmap commits to.
+#
+# "Aggressive OS guesses" is a RANKED LIST, and the old pattern matched
+# anywhere in it. A host whose top guess was "Windows Server 2022 (96%)" was
+# reported end-of-life because "Windows Vista Home Premium SP1 (86%)" sat in
+# the tail. On one engagement all 13 end-of-life findings came from that tail
+# and not one from a committed line, while the SMB banners for the same hosts
+# read Build 20348 and Build 26100 -- both supported.
+#
+# Two further defects went with it: the count was of LINES but printed as
+# hosts, and the file held no IP addresses at all, so the +200 end-of-life
+# weight in the risk score could never match a host. The file is now
+# "<ip>\t<evidence>", which fixes the count and the scoring together.
+# "Windows Server 2008 R2" was never matched: the old alternation required the
+# version to follow "Windows " directly, so it caught the client editions and
+# silently missed every end-of-life SERVER edition -- the ones that matter most
+# in a Windows estate. The optional "Server " fixes a false negative that sat
+# underneath the false positives.
+EOL_RE='Windows (Server )?(XP|Vista|7|8|2000|2003|2008|2012)|Ubuntu (1[0-6]|18)\.|CentOS [5-7]|Debian [5-9] '
+awk -v re="$EOL_RE" '
+  /^Nmap scan report for/ {
+    ip=$NF; gsub(/[()]/,"",ip); next
+  }
+  # Committed answers only. A guess list is weighed separately below.
+  /^(Running|OS details|Service Info):/ {
+    if (ip != "" && $0 ~ re) print ip "\t" $0
+    next
+  }
+  # The leading entry of a guess list is usable when nmap is near certain of
+  # it; everything after the first comma is the tail that caused the problem.
+  /^Aggressive OS guesses:/ {
+    if (ip == "") next
+    line=$0; sub(/^Aggressive OS guesses: */,"",line)
+    split(line, parts, ",")
+    top=parts[1]
+    if (top ~ /\(9[5-9]%\)|\(100%\)/ && top ~ re)
+      print ip "\t" "top guess " top
+  }
+' "$RAW/services.txt" 2>/dev/null | sort -u > "$RAW/eol-os.txt" || : > "$RAW/eol-os.txt"
+# An SMB banner states the exact build and outranks any fingerprint. Drop any
+# host the credentialed sweep showed running a supported build.
+if [ -s "$RAW/auth-smb.txt" ] && [ -s "$RAW/eol-os.txt" ]; then
+  grep -oE '^SMB[[:space:]]+[0-9.]+.*Build (20348|22000|22621|22631|26100|17763|14393)' \
+       "$RAW/auth-smb.txt" 2>/dev/null | awk '{print $2}' | sort -u > "$RAW/.supported-build.txt" || true
+  if [ -s "$RAW/.supported-build.txt" ]; then
+    grep -vFf "$RAW/.supported-build.txt" "$RAW/eol-os.txt" > "$RAW/.eol.tmp" 2>/dev/null \
+      && mv "$RAW/.eol.tmp" "$RAW/eol-os.txt" || rm -f "$RAW/.eol.tmp"
+  fi
+  rm -f "$RAW/.supported-build.txt"
+fi
+EOL=$(awk -F'\t' '{print $1}' "$RAW/eol-os.txt" 2>/dev/null | sort -u | grep -c . | head -1 | tr -cd '0-9')
+EOL="${EOL:-0}"
 info "hosts with open ports $HOSTS_OPEN   total open ports $TOTAL_PORTS   possible EOL $EOL"
 
 # =====================================================================
 #  Stage 3  Vulnerability scripts
 # =====================================================================
 NSE_HITS=0; SVC_CVES=0; WIN_CVES=0; WIN_CRIT=0; SYSOK=0
+# Pre-set every counter and state the final summary reads. The script runs
+# under `set -u`, so a variable that a skipped or short-circuited stage never
+# assigned aborts the run at the last line, after the whole scan -- which is
+# how an earlier unbound variable wasted a full engagement.
+MOD_VULN=0; MOD_NOTRUN=0; MOD_TOTAL=0
+ADCS_H=0; KERB_H=0; ASREP_H=0; DELEG_H=0; LDAPSIGN=0; LDAPCB=0; PWDNR=0
+ADCS_ST=missing; KERB_ST=missing; ASREP_ST=missing; DELEG_ST=missing
+LDAPSIGN_ST=missing; PWDNR_ST=missing
+WCC_FAIL=0; GPP=0; WRITABLE=0
+WCC_ST=missing; GPP_ST=missing; SHARES_ST=missing
+AUTH_GATE=pass
 : > "$RAW/cve-service.txt"; : > "$RAW/cve-windows.txt"; : > "$RAW/nse-all.txt"
 
 if [ "$RUN_SA" -eq 1 ]; then
 step "Stage 3  NSE vulnerability scripts"
 if is_done nse; then info "skipped (resume)"; else
   dim "targeting only discovered ports, $JOBS parallel workers"
-  : > "$RAW/nse-failed.txt"
+  : > "$RAW/nse-failed.txt"; : > "$RAW/nse-degraded.txt"
   # nmap's exit status was discarded, so a scan that crashed on every host
   # still reported "NSE vulnerable states 0  service CVEs 0" -- a tool failure
   # presented as a finding of absence. On a real engagement nmap segfaulted on
@@ -1190,15 +1409,39 @@ if is_done nse; then info "skipped (resume)"; else
   # was the usual cause of that crash. The script is gone, so there is one
   # script set and nothing to fall back to: a host either completes or is
   # recorded as a coverage gap.
+  # The same test the counting uses throughout: nmap's own footer, not the
+  # file's existence, because -oN creates the file before it scans anything.
+  nse_done(){ grep -qE '^#?[[:space:]]*Nmap done' "$1" 2>/dev/null; }
+
   nse_host(){
     local ip="$1" ports="$2" out="$RAW/nse/$1.txt" rc
     nmap -sV -Pn -n -p "$ports" --script "$NSE_SET" --script-timeout 90s \
          --host-timeout "$HOST_TIMEOUT" "$ip" -oN "$out" >/dev/null 2>&1
     rc=$?
-    # The same test the counting uses: nmap's own footer, not the file's
-    # existence, because -oN creates the file before it scans anything.
-    { [ "$rc" -eq 0 ] && grep -qE '^#?[[:space:]]*Nmap done' "$out" 2>/dev/null; } \
-      && return 0
+    { [ "$rc" -eq 0 ] && nse_done "$out"; } && return 0
+
+    # Exit 139 is a segmentation fault inside nmap, and it is a property of
+    # the script set and the nmap build rather than of the host: on one
+    # engagement it hit all 32 hosts and Stage 3 assessed nothing at all.
+    #
+    # The `safe` category is large and is the usual culprit, so a crashed host
+    # is retried once with `vuln` alone. That salvages real coverage from a
+    # run that would otherwise have none, and it also diagnoses: if the retry
+    # succeeds the crash is in `safe`, and if it crashes too the nmap or Lua
+    # build on this machine is broken and no profile change will help.
+    #
+    # A retried host is recorded as degraded, never as fully scanned, because
+    # it carries less coverage than the rest of the estate and the report has
+    # to say so.
+    if [ "$rc" -eq 139 ] && [ "$NSE_SET" != vuln ]; then
+      nmap -sV -Pn -n -p "$ports" --script vuln --script-timeout 90s \
+           --host-timeout "$HOST_TIMEOUT" "$ip" -oN "$out" >/dev/null 2>&1
+      rc=$?
+      if [ "$rc" -eq 0 ] && nse_done "$out"; then
+        printf '%s\n' "$ip" >> "$RAW/nse-degraded.txt"
+        return 0
+      fi
+    fi
     printf '%s\trc=%s\n' "$ip" "$rc" >> "$RAW/nse-failed.txt"
     return 0
   }
@@ -1230,8 +1473,17 @@ NSE_SCANNED=$(grep -lE '^#?[[:space:]]*Nmap done' "$RAW"/nse/*.txt 2>/dev/null \
               | wc -l | tr -d ' ')
 NSE_PRESENT=$(ls -1 "$RAW"/nse/*.txt 2>/dev/null | wc -l | tr -d ' ')
 NSE_PARTIAL=$(( NSE_PRESENT - NSE_SCANNED )); [ "$NSE_PARTIAL" -lt 0 ] && NSE_PARTIAL=0
+NSE_DEGRADED=$(cnt "$RAW/nse-degraded.txt")
 info "NSE vulnerable states $NSE_HITS   CVEs named by NSE $SVC_CVES"
 info "hosts nmap finished $NSE_SCANNED of $HOSTS_OPEN"
+if [ "$NSE_DEGRADED" -gt 0 ]; then
+  warn "$NSE_DEGRADED host(s) crashed on the full script set and were"
+  dim "re-scanned with the vuln category alone, so they carry LESS coverage"
+  dim "than the rest of the estate. They are listed in nse-degraded.txt."
+  dim "That the retry succeeded locates the crash in the safe category:"
+  dim "running the whole estate with PROFILE=quick gives every host the same"
+  dim "coverage as these, which is the comparable result."
+fi
 [ "$NSE_PARTIAL" -gt 0 ] && \
   warn "$NSE_PARTIAL host file(s) exist but carry no completion marker, so nmap died mid-scan"
 if [ "$NSE_SCANNED" -eq 0 ] && [ "$HOSTS_OPEN" -gt 0 ]; then
@@ -1240,8 +1492,12 @@ if [ "$NSE_SCANNED" -eq 0 ] && [ "$HOSTS_OPEN" -gt 0 ]; then
   dim "findings."
   [ "$NSE_PARTIAL" -gt 0 ] && \
     dim "$NSE_PARTIAL file(s) were created and then abandoned mid-scan."
-  dim "nmap exiting 139 is a segmentation fault. Narrow the script set with"
-  dim "PROFILE=quick, which uses the vuln category alone."
+  dim "nmap exiting 139 is a segmentation fault. Every crashed host was"
+  dim "already retried with the vuln category alone and crashed again, so"
+  dim "the nmap or Lua build on this machine is broken rather than the"
+  dim "script set being too wide. PROFILE=quick will not help. Check:"
+  dim "  nmap --script vuln -p 445 <one-host>     does nmap itself survive?"
+  dim "  nmap --version                           and which build is it?"
   if is_done nse; then
     dim ""
     dim "this stage was SKIPPED by RESUME=1 and its stored output is unusable."
@@ -1292,7 +1548,26 @@ nullsess(){
 pool nullsess
 finish
 
-grep '\[+\]' "$RAW/auth-smb.txt" | awk '{print $2}' | sort -uV > "$RAW/auth-ok.txt"   || : > "$RAW/auth-ok.txt"
+# A [+] marker alone does not mean the credential worked. NetExec uses it for
+# an anonymous null bind, which prints the principal with an EMPTY account
+# ("domain\:"), and for module progress lines such as
+# "[+] Enumerated users of local groups:". Treating either as a logon reports
+# authenticated coverage that never happened -- including, on one engagement,
+# two domain controllers.
+#
+# A credentialed success names an account: the token after the marker carries
+# a backslash or a colon, and something non-empty after the backslash.
+awk '
+  /\[\+\]/ {
+    tok=""
+    for (i=1; i<=NF; i++) if ($i == "[+]" && i < NF) { tok=$(i+1); break }
+    if (tok == "") next
+    if (tok !~ /[\\:]/) next                 # a progress sentence, not a principal
+    split(tok, c, ":"); principal=c[1]
+    n=split(principal, d, "\\")
+    user = (n > 1) ? d[n] : principal
+    if (user != "") print $2
+  }' "$RAW/auth-smb.txt" 2>/dev/null | sort -uV > "$RAW/auth-ok.txt" || : > "$RAW/auth-ok.txt"
 grep '\[-\]' "$RAW/auth-smb.txt" | awk '{print $2}' | sort -uV > "$RAW/auth-fail-raw.txt" || : > "$RAW/auth-fail-raw.txt"
 if [ -s "$RAW/auth-ok.txt" ]; then
   grep -vxFf "$RAW/auth-ok.txt" "$RAW/auth-fail-raw.txt" > "$RAW/auth-fail.txt" 2>/dev/null || : > "$RAW/auth-fail.txt"
@@ -1342,8 +1617,21 @@ else
   dim "no live host answered on 445, so no module was attempted"
   for m in $MODS; do echo 'no SMB host in scope' > "$RAW/mods/$m.txt"; done
 fi
-: > "$RAW/vuln-summary.txt"; : > "$RAW/vuln-detail.txt"
+: > "$RAW/vuln-summary.txt"; : > "$RAW/vuln-detail.txt"; : > "$RAW/mods-state.txt"
+# Every module here except ms17-010 needs a credentialed session. With none,
+# each one writes the connection banner and exits, and a match count of zero
+# then means "never looked" rather than "not vulnerable". Printing that as
+# "clear" tells the reader the estate was tested for zerologon when it was
+# not, which is the single most misleading line this tool can emit.
+MOD_NOTRUN=0
 for m in $MODS; do
+  st=$(nxc_state "$RAW/mods/$m.txt")
+  printf '%s\t%s\n' "$m" "$st" >> "$RAW/mods-state.txt"
+  if ! state_is_measured "$st"; then
+    MOD_NOTRUN=$((MOD_NOTRUN+1))
+    printf "    %-16s ${YEL}%s${RST}\n" "$m" "$(state_label "$st")"
+    continue
+  fi
   H=$(gcntiE 'VULNERABLE|is vulnerable' "$RAW/mods/$m.txt")
   if [ "$H" -gt 0 ]; then
     printf "    %-16s ${RED}%s vulnerable${RST}\n" "$m" "$H"
@@ -1352,6 +1640,14 @@ for m in $MODS; do
   else printf "    %-16s clear\n" "$m"; fi
 done
 MOD_VULN=$(awk -F': ' '{s+=$2} END{print s+0}' "$RAW/vuln-summary.txt" 2>/dev/null || echo 0)
+MOD_TOTAL=$(echo "$MODS" | wc -w | tr -d ' ')
+if [ "$MOD_NOTRUN" -eq "$MOD_TOTAL" ]; then
+  warn "No exploit module produced a verdict. These are not clear results:"
+  dim "nothing was assessed, because every module needs a credentialed"
+  dim "session and none was established. See mods-state.txt."
+elif [ "$MOD_NOTRUN" -gt 0 ]; then
+  warn "$MOD_NOTRUN of $MOD_TOTAL module(s) produced no verdict, listed in mods-state.txt"
+fi
 
 # =====================================================================
 #  Stage 6  Active Directory
@@ -1367,21 +1663,57 @@ pool adr ldap "-M adcs"                    adcs
 pool adr ldap "-M ldap-checker"            ldap-signing
 pool adr ldap "--kerberoasting $RAW/ad/kerberoast-tickets.txt" kerberoast
 pool adr ldap "--asreproast $RAW/ad/asrep-tickets.txt"         asreproast
-pool adr ldap "-M find-delegation"         delegation
+# find-delegation was removed from NetExec; the invocation is rejected with
+# "invalid choice" and the error text contains the word "delegation", so the
+# counter below scored the crash as one finding. Delegation is covered by the
+# native --trusted-for-delegation flag two lines down, which is read instead.
 pool adr ldap "-M maq"                     machine-quota
 pool adr ldap "-M user-desc"               user-descriptions
 pool adr ldap "--password-not-required"    pwd-not-required
 pool adr ldap "--trusted-for-delegation"   trusted-delegation
 finish
-ADCS_H=$(gcnti 'ESC\|Certificate Authority' "$RAW/ad/adcs.txt")
+# Every AD counter below now reports through its file's state. A connection
+# banner is not a verdict: nxc prints one for each host it reaches whether or
+# not the credential was accepted, so a count of zero over banner-only output
+# means the check never ran. These are reported as coverage gaps, not as zero.
+ADCS_ST=$(nxc_state "$RAW/ad/adcs.txt")
+KERB_ST=$(nxc_state "$RAW/ad/kerberoast.txt")
+ASREP_ST=$(nxc_state "$RAW/ad/asreproast.txt")
+DELEG_ST=$(nxc_state "$RAW/ad/trusted-delegation.txt")
+LDAPSIGN_ST=$(nxc_state "$RAW/ad/ldap-signing.txt")
+PWDNR_ST=$(nxc_state "$RAW/ad/pwd-not-required.txt")
+ADCS_H=$(gcntiE 'ESC[0-9]|Found PKI Enrollment Server|Certificate Authority' "$RAW/ad/adcs.txt")
 KERB_H=$(cat "$RAW/ad/kerberoast.txt" "$RAW/ad/kerberoast-tickets.txt" 2>/dev/null | grep -c 'krb5tgs' | head -1 | tr -cd '0-9')
 KERB_H="${KERB_H:-0}"
 ASREP_H=$(cat "$RAW/ad/asreproast.txt" "$RAW/ad/asrep-tickets.txt" 2>/dev/null | grep -c 'krb5asrep' | head -1 | tr -cd '0-9')
 ASREP_H="${ASREP_H:-0}"
-DELEG_H=$(gcnti 'delegation' "$RAW/ad/delegation.txt")
-LDAPSIGN=$(gcnti 'not enforced\|is not being enforced\|channel binding' "$RAW/ad/ldap-signing.txt")
-PWDNR=$(gcnti 'password not required\|PASSWD_NOTREQD' "$RAW/ad/pwd-not-required.txt")
-info "adcs $ADCS_H   kerberoast $KERB_H   asrep $ASREP_H   delegation $DELEG_H   ldap-signing $LDAPSIGN"
+DELEG_H=$(gcntiE 'TRUSTED_FOR_DELEGATION|unconstrained delegation' "$RAW/ad/trusted-delegation.txt")
+# The old pattern matched "channel binding", which appears in EVERY nxc LDAP
+# connection banner as "(channel binding:No TLS cert)" -- including banners
+# from hosts where the bind failed and ldap-checker never ran. On one run that
+# counted two banners as two findings and produced the report's only attack
+# path, "LDAP signing not enforced", from hosts whose banners said
+# signing:Enforced.
+#
+# Match ldap-checker's own verdict wording, and never a banner line. The two
+# conditions are also separated: signing not enforced is a relay path, while
+# an absent LDAPS certificate means channel binding cannot be evaluated or
+# enforced. They carry different severities and different remediation.
+LDAPSIGN=$(grep -v '\[\*\]' "$RAW/ad/ldap-signing.txt" 2>/dev/null \
+           | gcntiE 'signing (is )?not (being )?enforced|signing: *not' || echo 0)
+LDAPCB=$(gcnti 'channel binding:No TLS cert' "$RAW/ad/ldap-signing.txt")
+PWDNR=$(grep -v '\[\*\]' "$RAW/ad/pwd-not-required.txt" 2>/dev/null \
+        | gcntiE 'password not required|PASSWD_NOTREQD' || echo 0)
+ad_cell(){ # count state -> a number, or the reason there is no number
+  if state_is_measured "$2"; then echo "$1"; else echo "n/a"; fi
+}
+info "adcs $(ad_cell "$ADCS_H" "$ADCS_ST")   kerberoast $(ad_cell "$KERB_H" "$KERB_ST")   asrep $(ad_cell "$ASREP_H" "$ASREP_ST")   delegation $(ad_cell "$DELEG_H" "$DELEG_ST")   ldap-signing $(ad_cell "$LDAPSIGN" "$LDAPSIGN_ST")"
+for _pair in "adcs:$ADCS_ST" "kerberoast:$KERB_ST" "asrep:$ASREP_ST" \
+             "delegation:$DELEG_ST" "ldap-signing:$LDAPSIGN_ST" \
+             "pwd-not-required:$PWDNR_ST"; do
+  _n=${_pair%%:*}; _s=${_pair#*:}
+  state_is_measured "$_s" || dim "$_n: $(state_label "$_s")"
+done
 
 # =====================================================================
 #  Stage 7  Configuration audit
@@ -1399,10 +1731,28 @@ pool cf "-M gpp_password"                gpp-password
 pool cf "-M gpp_autologin"               gpp-autologin
 pool cf "-M laps"                        laps
 finish
+# Each of these needs a credentialed session. Without one the file holds the
+# connection banner and a zero count means "never looked", which this stage
+# used to print as "config failures 0   writable shares 0   gpp 0" -- read by
+# any client as a clean configuration baseline across the estate.
+WCC_ST=$(nxc_state "$RAW/config-check.txt")
+GPP_ST=$(nxc_state "$RAW/gpp-password.txt")
+SHARES_ST=$(nxc_state "$RAW/shares.txt")
 WCC_FAIL=$(gcntiE '\bFAIL\b|not compliant' "$RAW/config-check.txt")
-GPP=$(gcnti 'password' "$RAW/gpp-password.txt")
+# 'password' alone also matches the gpp_password module's own banner text, so
+# the match is tied to the shape of a recovered credential.
+GPP=$(grep -v '\[\*\]' "$RAW/gpp-password.txt" 2>/dev/null \
+      | gcntiE 'Found credentials|cpassword|decrypted' || echo 0)
 WRITABLE=$(gcnti 'READ,WRITE' "$RAW/shares.txt")
-info "config failures $WCC_FAIL   writable shares $WRITABLE   gpp $GPP"
+state_is_measured "$WCC_ST"    || WCC_FAIL=0
+state_is_measured "$GPP_ST"    || GPP=0
+state_is_measured "$SHARES_ST" || WRITABLE=0
+cfg_cell(){ if state_is_measured "$2"; then echo "$1"; else echo "n/a"; fi; }
+info "config failures $(cfg_cell "$WCC_FAIL" "$WCC_ST")   writable shares $(cfg_cell "$WRITABLE" "$SHARES_ST")   gpp $(cfg_cell "$GPP" "$GPP_ST")"
+for _pair in "config baseline:$WCC_ST" "shares:$SHARES_ST" "gpp:$GPP_ST"; do
+  _n=${_pair%%:*}; _s=${_pair#*:}
+  state_is_measured "$_s" || dim "$_n: $(state_label "$_s")"
+done
 
 # =====================================================================
 #  Stage 8  Patch level
@@ -1700,12 +2050,27 @@ fi
 : > "$RAW/risk-scores.txt"
 while read -r ip _; do
   [ -z "$ip" ] && continue; s=0
+  # Two bugs lived in this block and both inflated the ranking.
+  #
+  # 1. The IP was matched unanchored, so 198.51.100.1 scored on every line holding
+  #    198.51.100.10, 198.51.100.12 or 198.51.100.15. Hosts that were never even
+  #    probed picked up points from their neighbours' output.
+  # 2. Matching the IP anywhere in null-session.txt scored every SMB-reachable
+  #    host, because nxc prints a connection banner for all of them. On one
+  #    engagement 21 hosts carried the null-session penalty and 4 permitted a
+  #    null session, which flattened the whole table to the same number and
+  #    made "highest risk" meaningless.
+  #
+  # Both are fixed by matching a whole IP field, and by scoring the condition
+  # the file reports rather than the host's presence in it.
+  ipre=$(printf '%s' "$ip" | sed 's/\./\\./g')
+  hasip(){ gcntE "(^|[[:space:]])${ipre}([[:space:]]|,|$)" "$1"; }
   s=$((s + $(gcnt "^$ip," "$RAW/windows-cves.csv") * 2))
-  grep -q "$ip" "$RAW/vuln-detail.txt" 2>/dev/null && s=$((s+300))
-  grep -q "$ip.*signing:False" "$RAW/auth-smb.txt" 2>/dev/null && s=$((s+80))
-  grep -q "$ip.*SMBv1:True"    "$RAW/auth-smb.txt" 2>/dev/null && s=$((s+120))
-  grep -q "$ip" "$RAW/null-session.txt" 2>/dev/null && s=$((s+60))
-  grep -q "$ip" "$RAW/eol-os.txt" 2>/dev/null && s=$((s+200))
+  [ "$(hasip "$RAW/vuln-detail.txt")" -gt 0 ] && s=$((s+300))
+  [ "$(gcntE "(^|[[:space:]])${ipre}[[:space:]].*signing:False" "$RAW/auth-smb.txt")" -gt 0 ] && s=$((s+80))
+  [ "$(gcntE "(^|[[:space:]])${ipre}[[:space:]].*SMBv1:True"    "$RAW/auth-smb.txt")" -gt 0 ] && s=$((s+120))
+  [ "$(gcntE "(^|[[:space:]])${ipre}[[:space:]].*Null Auth:True" "$RAW/null-session.txt")" -gt 0 ] && s=$((s+60))
+  [ "$(hasip "$RAW/eol-os.txt")" -gt 0 ] && s=$((s+200))
   s=$((s + $(gcntiE 'VULNERABLE' "$RAW/nse/${ip}.txt") * 40))
   s=$((s + $(jq -r --arg h "$ip" 'select(.host|test($h))|select(.info.severity=="critical" or .info.severity=="high")|.host' "$RAW/nuclei.json" 2>/dev/null | wc -l) * 50))
   [ "$s" -gt 1000 ] && s=1000
@@ -1720,7 +2085,14 @@ sort -rn "$RAW/risk-scores.txt" -o "$RAW/risk-scores.txt" 2>/dev/null || true
 [ "$ADCS_H" -gt 0 ]   && echo "ADCS: certificate template or CA misconfiguration, review for ESC1 to ESC8 escalation." >> "$RAW/attack-paths.txt"
 [ "$GPP" -gt 0 ]      && echo "Group Policy Preferences: credentials recoverable from SYSVOL, decryptable with the public Microsoft key." >> "$RAW/attack-paths.txt"
 [ "$WRITABLE" -gt 0 ] && [ "$NOSIGN" -gt 0 ] && echo "Writable share plus unsigned SMB: enables SCF or LNK planting to coerce authentication." >> "$RAW/attack-paths.txt"
-[ "$LDAPSIGN" -gt 0 ] && echo "LDAP signing or channel binding not enforced: relay to LDAP enables domain object modification." >> "$RAW/attack-paths.txt"
+# Signing and channel binding are separate conditions with separate paths.
+# The old single line fired on a counter that matched connection banners, so
+# it asserted "signing not enforced" against domain controllers whose banners
+# read signing:Enforced -- and it was the only path the run derived.
+[ "$LDAPSIGN" -gt 0 ] && echo "LDAP signing not enforced on $LDAPSIGN host(s): relay to LDAP enables domain object modification." >> "$RAW/attack-paths.txt"
+# An absent LDAPS certificate is a real but lesser finding, and only reaches
+# relay territory when signing is also off. Stated as what was observed.
+[ "$LDAPCB" -gt 0 ] && [ "$LDAPSIGN" -gt 0 ] && echo "LDAP channel binding cannot be enforced on $LDAPCB host(s), which present no LDAPS certificate, and signing is not enforced there either." >> "$RAW/attack-paths.txt"
 [ "$MOD_VULN" -gt 0 ] && echo "Confirmed exploitable services identified by module checks, see the exploit module section." >> "$RAW/attack-paths.txt"
 PATHS=$(cnt "$RAW/attack-paths.txt")
 
@@ -1753,6 +2125,59 @@ elif [ "$DEPTH_H" -lt "$DEPTH_WARN" ]; then
 else
   DEPTH_VERDICT="ok"
   info "authentication depth ${DEPTH_H}.$(printf '%02d' $((AUTH_DEPTH % 100))) findings per authenticated host"
+fi
+
+# ---------------------------------------------------------------------
+#  Credentialed coverage gate
+#
+#  kameKi exists to produce an AUTHENTICATED assessment. A run where the
+#  credential reached nothing is not a weak authenticated assessment, it is an
+#  unauthenticated one, and every "0" it reports for a credentialed check
+#  means "never looked". Until now such a run produced a full report, exited
+#  0, and buried the caveat in this self-check -- so it read downstream as a
+#  clean estate.
+#
+#  The gate makes that outcome loud and machine-detectable. Set
+#  MIN_AUTH_PCT=0 to suppress it when an unauthenticated sweep is what was
+#  actually wanted.
+MIN_AUTH_PCT="${MIN_AUTH_PCT:-1}"
+AUTH_GATE="pass"
+if [ "$MIN_AUTH_PCT" -gt 0 ] && [ "$APCT" -lt "$MIN_AUTH_PCT" ]; then
+  AUTH_GATE="fail"
+  echo
+  err "CREDENTIALED COVERAGE GATE FAILED: ${APCT}% of live hosts authenticated (floor ${MIN_AUTH_PCT}%)"
+  dim "This run cannot support an authenticated assessment claim. Every"
+  dim "credentialed check reported zero because it never ran, not because"
+  dim "the estate is clean. Do not report these zeros as findings of absence."
+  if [ "$AUTH_FAIL" -gt 0 ]; then
+    dim ""
+    dim "Why each host refused the account is in auth-status.txt. The status"
+    dim "code names the cause and they are not interchangeable:"
+    for _st in STATUS_LOGON_FAILURE STATUS_ACCOUNT_LOCKED_OUT \
+               STATUS_ACCOUNT_DISABLED STATUS_PASSWORD_EXPIRED \
+               STATUS_NO_LOGON_SERVERS; do
+      _n=$(gcnt "$_st" "$RAW/auth-smb.txt")
+      [ "$_n" -gt 0 ] && dim "  $_st on $_n attempt(s)"
+    done
+    dim ""
+    dim "A uniform STATUS_LOGON_FAILURE against hosts reporting the same"
+    dim "domain the account was presented to means the credential itself is"
+    dim "wrong, disabled or expired -- not that it belongs to another"
+    dim "directory. Confirm the account, then re-run."
+  fi
+fi
+# Hosts in scope that could not be assessed with credentials, and why. PCI
+# wants these documented rather than quietly omitted.
+: > "$RAW/credentialed-coverage-gap.txt"
+if [ -s "$RAW/auth-fail.txt" ]; then
+  while read -r _ip; do
+    [ -z "$_ip" ] && continue
+    _ipre=$(printf '%s' "$_ip" | sed 's/\./\\./g')
+    _why=$(grep -E "(^|[[:space:]])${_ipre}[[:space:]]" "$RAW/auth-smb.txt" 2>/dev/null \
+           | grep -oE 'STATUS_[A-Z_]+|The NETBIOS connection[^.]*' | sort -u | tr '\n' ' ')
+    printf '%s\t%s\n' "$_ip" "${_why:-no status recorded}" \
+      >> "$RAW/credentialed-coverage-gap.txt"
+  done < "$RAW/auth-fail.txt"
 fi
 
 # =====================================================================
@@ -1943,6 +2368,26 @@ echo "**Windows credentials:** $CREDLBL  "
 echo "**Linux credentials:** $([ "$SSH_ON" -eq 1 ] && echo supplied || echo "not supplied")  "
 echo "**Evidence:** \`$RAW/\`"
 echo
+# The verdict belongs where a reader starts, not in a self-check section
+# after the findings. A run that authenticated nowhere produced a full
+# report with the caveat buried, and downstream it read as a clean estate.
+if [ "$AUTH_GATE" = fail ]; then
+  echo "---"
+  echo
+  echo "> ## This is not an authenticated assessment"
+  echo ">"
+  echo "> Credentials took effect on **${APCT}% of ${LIVE} live hosts**. Every"
+  echo "> credentialed check below reports zero because it never ran, not"
+  echo "> because the estate is clean. Patch level, configuration baseline,"
+  echo "> Active Directory posture and the exploit modules were **not"
+  echo "> assessed**, and the zeros against them are not findings of absence."
+  echo ">"
+  echo "> The hosts that refused the account, and the status code for each,"
+  echo "> are in \`$RAW/credentialed-coverage-gap.txt\`. Resolve"
+  echo "> authentication and re-run before this is used to evidence an"
+  echo "> authenticated internal scan."
+  echo
+fi
 echo "---"
 echo
 echo "## 1. Executive Summary"
@@ -2008,23 +2453,33 @@ echo "| Check | Method | Result |"
 echo "| --- | --- | --- |"
 [ "$RUN_SA" -eq 1 ]  && echo "| Windows patch level | WES-NG vs MSRC | $WIN_CVES CVEs, $WIN_CRIT critical |"
 [ "$RUN_SA" -eq 1 ]  && echo "| NSE vulnerability scripts | nmap \`$NSE_SET\` | $NSE_HITS vulnerable states |"
-echo "| Windows exploit modules | NetExec, 9 modules | $MOD_VULN vulnerable |"
-echo "| ADCS | NetExec adcs | $ADCS_H findings |"
-echo "| Kerberoasting | NetExec | $KERB_H accounts |"
-echo "| AS-REP roasting | NetExec | $ASREP_H accounts |"
-echo "| Delegation | NetExec | $DELEG_H findings |"
-echo "| LDAP signing | NetExec ldap-checker | $LDAPSIGN findings |"
+# This table is the one a reader scans to decide what was covered, so a
+# check that never ran must say so HERE and not only in a later section.
+# "ADCS | NetExec adcs | 0 findings" is read as "assessed, nothing found";
+# writing "not assessed" in the result column is the whole point of the
+# state tracking above.
+res(){ # count, unit, state
+  if state_is_measured "$3"; then echo "$1 $2"; else echo "**$(state_label "$3")**"; fi
+}
+MODS_ST=$([ "${MOD_NOTRUN:-0}" -lt "${MOD_TOTAL:-0}" ] && echo assessed || echo bannered)
+echo "| Windows exploit modules | NetExec, $MOD_TOTAL modules | $(res "$MOD_VULN" vulnerable "$MODS_ST") |"
+echo "| ADCS | NetExec adcs | $(res "$ADCS_H" findings "$ADCS_ST") |"
+echo "| Kerberoasting | NetExec | $(res "$KERB_H" accounts "$KERB_ST") |"
+echo "| AS-REP roasting | NetExec | $(res "$ASREP_H" accounts "$ASREP_ST") |"
+echo "| Delegation | NetExec --trusted-for-delegation | $(res "$DELEG_H" findings "$DELEG_ST") |"
+echo "| LDAP signing | NetExec ldap-checker | $(res "$LDAPSIGN" findings "$LDAPSIGN_ST") |"
+echo "| LDAP channel binding | NetExec connection banner | $LDAPCB host(s) present no LDAPS certificate |"
 echo "| SMB signing | NetExec | $NOSIGN unsigned |"
 echo "| SMBv1 | NetExec | $SMBV1 hosts |"
 echo "| Null sessions | NetExec | $NULLS hosts |"
-echo "| GPP credentials | NetExec | $GPP findings |"
-echo "| Config baseline | NetExec wcc | $WCC_FAIL failures |"
-echo "| Writable shares | NetExec | $WRITABLE |"
+echo "| GPP credentials | NetExec | $(res "$GPP" findings "$GPP_ST") |"
+echo "| Config baseline | NetExec wcc | $(res "$WCC_FAIL" failures "$WCC_ST") |"
+echo "| Writable shares | NetExec | $(res "$WRITABLE" shares "$SHARES_ST") |"
 echo "| TLS | $([ "$HAVE_TESTSSL" -eq 1 ] && echo testssl.sh || echo "nmap ssl scripts") | $TLS_ISSUES issues, $TLSN endpoints |"
 [ "$HAVE_NUCLEI" -eq 1 ] && echo "| Web applications | nuclei | C:$NC H:$NH M:$NM L:$NL |"
 [ "$HAVE_NUCLEI" -eq 0 ] && echo "| Web applications | **not assessed, nuclei absent** | - |"
 echo "| SNMP | onesixtyone | $SNMPN default strings |"
-echo "| End of life OS | nmap fingerprint | $EOL windows, $LINUX_EOL linux |"
+echo "| End of life OS | nmap committed fingerprint, or a 95%+ top guess | $EOL windows, $LINUX_EOL linux |"
 echo "| Linux inventory | SSH | $LINUX_OK hosts |"
 echo
 [ "$RUN_SA" -eq 1 ] && { echo "> **Validation note.** WES-NG infers missing patches from the installed hotfix"; \
@@ -2317,6 +2772,15 @@ echo "    report   $MD"
 echo "    evidence $RAW/"
 echo
 echo "    coverage  live $LIVE/$NTARGETS   smb-auth $AUTH_OK (${APCT}%)$([ "$RUN_SA" -eq 1 ] && echo "   patch-data $SYSOK")"
-echo "    findings  cve $ALL_CVES   ${RED}kev $KEV_HITS${RST}   exploitable $MOD_VULN   web $((NC+NH+NM))   tls $TLS_ISSUES"
-echo "    ad        adcs $ADCS_H   kerberoast $KERB_H   asrep $ASREP_H   ldap-sign $LDAPSIGN"
+echo "    findings  cve $ALL_CVES   ${RED}kev $KEV_HITS${RST}   exploitable $(cfg_cell "$MOD_VULN" "$([ "$MOD_NOTRUN" -lt "$MOD_TOTAL" ] && echo assessed || echo bannered)")   web $((NC+NH+NM))   tls $TLS_ISSUES"
+echo "    ad        adcs $(ad_cell "$ADCS_H" "$ADCS_ST")   kerberoast $(ad_cell "$KERB_H" "$KERB_ST")   asrep $(ad_cell "$ASREP_H" "$ASREP_ST")   ldap-sign $(ad_cell "$LDAPSIGN" "$LDAPSIGN_ST")"
 echo "    paths     $PATHS attack path(s)"
+
+# Exit non-zero when the run cannot support the claim it was commissioned to
+# make, so a pipeline or a scheduled job notices. The evidence and the report
+# are still written: a failed gate is a result worth keeping, not a crash.
+if [ "$AUTH_GATE" = fail ]; then
+  echo
+  err "exit 3: credentialed coverage gate failed, see the Self check above"
+  exit 3
+fi
