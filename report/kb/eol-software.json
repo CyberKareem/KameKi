@@ -1,0 +1,1155 @@
+{
+ "entries": [
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "mssql-server-end-of-life",
+   "name": "Microsoft SQL Server End Of Life Detection",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "The remote host is running a Microsoft SQL Server release that has passed the end of Microsoft's Extended Support window. The check reads the product name and build number that the TDS pre-login handshake returns to nmap's ms-sql-s service probe and maps the major build (12.00.x = SQL Server 2014, 13.00.x = SQL Server 2016, 15.00.x = SQL Server 2019, 16.00.x = SQL Server 2022) to the Microsoft Lifecycle end date. A release whose Extended Support date has passed receives no further security updates of any kind, including for vulnerabilities rated Critical, unless the organisation holds a paid Extended Security Update subscription.",
+   "detection_result_tpl": "The SQL Server instance listening on {ip}:{port}/tcp identified itself as '{version}'. That build corresponds to {detail}. As of the scan date (2026-09-23) this release is outside Microsoft's Extended Support window and no longer receives security updates.",
+   "impact": "Any vulnerability disclosed in this release after its end-of-support date remains permanently unpatched. SQL Server is a direct path to bulk data: a successful exploit or credential compromise exposes the whole database, and xp_cmdshell / CLR / Agent job abuse converts database access into operating-system code execution on the host. For a bank this is a direct confidentiality and integrity exposure to customer and transaction records, and an audit finding in its own right under PCI DSS 6.3.3 and 12.3.4 and under central bank IT governance requirements that mandate vendor-supported software.",
+   "solution": "Upgrade each affected instance to a release inside its support window - SQL Server 2019 (Extended Support to 2030-01-08) or SQL Server 2022 (Extended Support to 2033-01-11), both of which are already deployed elsewhere in this estate, or SQL Server 2025. Where an application vendor blocks the upgrade, obtain a paid Extended Security Update subscription (SQL Server 2014 has an ESU window to 2027-07-12 and SQL Server 2016 to 2029-07-17; confirm availability and enrolment route, typically via Azure Arc, with Microsoft), and in the interim restrict TCP/1433 on the affected instances to named application servers with host firewall rules (every instance that triggers this finding listens on 1433; the non-default 1434/tcp and 5000/tcp ms-sql-s instances elsewhere in this estate are SQL Server 2019 and are not affected, though the same network restriction is worth applying to them), disable the SQL Browser service, and enforce TLS on all client connections.",
+   "solution_type": "VendorFix",
+   "affected": "Microsoft SQL Server 2014 (12.00.x) and Microsoft SQL Server 2016 (13.00.x), all editions and service packs.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "SQL Server 2016 left Extended Support on 2026-07-14, roughly ten weeks before this assessment, so instances that were supported at the time of the previous assessment have only just become unsupported - they are a planning problem now, not yet a legacy one. SQL Server 2014 left Extended Support on 2024-07-09 and has been unsupported for over two years. Patch hygiene across the affected instances is mixed. Of the 14 scope-1 SQL Server 2016 instances, 10 are on late cumulative updates (13.00.5893 on two hosts, 13.00.6455 on two, 13.00.6475 on four, 13.00.6480, 13.00.6500) and were being patched close to the end-of-support date, while 4 are on materially older builds (13.00.1728 on two hosts, 13.00.1742, and 13.00.5026 SP2). The fifteenth scope-1 instance, 198.51.100.10 on SQL Server 2014 12.00.6449, is a separate case: that release has been unsupported since 2024-07-09. The finding itself is about the vendor's support status rather than about patch level, and applies equally to all of them. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://learn.microsoft.com/en-us/lifecycle/products/sql-server-2014",
+    "https://learn.microsoft.com/en-us/lifecycle/products/sql-server-2016",
+    "https://learn.microsoft.com/en-us/lifecycle/products/sql-server-2019",
+    "https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates",
+    "https://cwe.mitre.org/data/definitions/1104.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] == 'ms-sql-s'. Do NOT filter on port 1433: this estate also runs ms-sql-s on 1434/tcp and 5000/tcp and those instances must be included. EMIT: for each record, walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. Compute the row's EFFECTIVE end-of-support date as effective = row['extended_eol_date'] if row['extended_eol_date'] is not null else row['eol_date']. Emit ONE finding per (ip, port) if and only if effective is not null AND effective < '2026-09-23' (the scan date). THIS TWO-FIELD RULE IS MANDATORY AND MUST NOT BE SIMPLIFIED TO A TEST ON eol_date ALONE: in this schema 'eol_date' is the END OF MAINSTREAM SUPPORT and 'extended_eol_date' is the END OF EXTENDED SUPPORT, and a product is only unsupported once the LATTER has passed. Testing eol_date alone produces mass false positives - it would, for example, report every SQL Server 2019 instance (mainstream ended 2025-02-28, extended runs to 2030-01-08) and every Windows Server 2016 and 2019 host as end-of-life. NOTE for rendering: the two-phase split applies to vendors that operate one (Microsoft, Oracle). For single-phase projects (Apache httpd, Apache Tomcat, PostgreSQL, CPython, nginx) extended_eol_date is null and eol_date IS the one and only end-of-life date - render it as 'reached end of life on <date>', never as 'mainstream support ended'. Never emit for a row whose effective date is null or in the future; those rows exist only so the lookup is complete and so supported releases are positively identified and suppressed. Populate {detail} from the matched row as \"<product> <release> (Extended Support ended <extended_eol_date>, mainstream support ended <eol_date>)\". Expected result: the first scope = 15 hosts / 15 ports (14 hosts on SQL Server 2016 13.00.x, 1 host 198.51.100.10 on SQL Server 2014 12.00.6449); the second scope = 2 hosts / 2 ports (198.51.100.10 on 13.00.6485, 198.51.100.10 on 12.00.6179). The 42 the first scope + 2 the second scope hosts on 15.00.x and the 5 the first scope + 2 the second scope hosts on 16.00.x MUST NOT produce a finding - they are inside their support windows.",
+   "eol_table": [
+    {
+     "match": "Microsoft SQL Server 2012 11\\.00\\.",
+     "product": "Microsoft SQL Server",
+     "release": "2012",
+     "eol_date": "2017-07-11",
+     "extended_eol_date": "2022-07-12"
+    },
+    {
+     "match": "Microsoft SQL Server 2014 12\\.00\\.",
+     "product": "Microsoft SQL Server",
+     "release": "2014",
+     "eol_date": "2019-07-09",
+     "extended_eol_date": "2024-07-09"
+    },
+    {
+     "match": "Microsoft SQL Server 2016 13\\.00\\.",
+     "product": "Microsoft SQL Server",
+     "release": "2016",
+     "eol_date": "2021-07-13",
+     "extended_eol_date": "2026-07-14"
+    },
+    {
+     "match": "Microsoft SQL Server 2017 14\\.00\\.",
+     "product": "Microsoft SQL Server",
+     "release": "2017",
+     "eol_date": "2022-10-11",
+     "extended_eol_date": "2027-10-12"
+    },
+    {
+     "match": "Microsoft SQL Server 2019 15\\.00\\.",
+     "product": "Microsoft SQL Server",
+     "release": "2019",
+     "eol_date": "2025-02-28",
+     "extended_eol_date": "2030-01-08"
+    },
+    {
+     "match": "Microsoft SQL Server 2022 16\\.00\\.",
+     "product": "Microsoft SQL Server",
+     "release": "2022",
+     "eol_date": "2028-01-11",
+     "extended_eol_date": "2033-01-11"
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "windows-os-end-of-life",
+   "name": "Microsoft Windows Operating System End Of Life Detection",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "The remote host is running a Microsoft Windows build that has passed its end-of-servicing date. The operating system string and build number are taken from the SMB session-setup response captured by netexec in auth-status.txt, which the server returns before authentication. Builds 7600 (Windows Server 2008 R2 RTM), 9600 (Windows Server 2012 R2) and 19041 (the Windows 10 / Windows Server version 2004 servicing branch) are all outside their support windows as of the scan date and receive no further security updates.",
+   "detection_result_tpl": "The SMB service on {ip}:445/tcp (NetBIOS name {hostname}) reported its operating system as '{version}'. {detail}",
+   "impact": "An unsupported Windows build accumulates unpatched kernel, LSASS, SMB, RDP and print-spooler vulnerabilities indefinitely. In an Active Directory environment a single unsupported member server is a reliable foothold and lateral-movement pivot: credentials cached on it can be harvested and replayed against supported hosts, so the exposure is not contained to the affected machine. Windows Server 2008 R2 at build 7600 is especially exposed because it never received Service Pack 1 and therefore stopped receiving updates on 2013-04-09, meaning it is missing MS17-010 (EternalBlue) and every subsequent SMB and kernel fix.",
+   "solution": "Rebuild or in-place upgrade each affected host to a supported release (Windows Server 2022 or 2025). Where a business application blocks the upgrade, confirm and evidence enrolment in the relevant Extended Security Update programme, and in the meantime isolate the host in a dedicated network segment with strict inbound and outbound filtering, remove it from any privileged group, disable SMBv1, and ensure no domain-administrative credentials are ever used to log on to it.",
+   "solution_type": "VendorFix",
+   "affected": "Microsoft Windows Server 2008 R2 (build 7600, RTM), Microsoft Windows Server 2012 R2 (build 9600), and Windows 10 / Windows Server version 2004 (build 19041).",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "Build 7600 is the original Windows Server 2008 R2 release-to-manufacturing build. Service Pack 1 raises the build to 7601, so a host still reporting 7600 never had SP1 applied; Microsoft ended support for the RTM build on 2013-04-09, more than thirteen years before this assessment, and the SP1 Extended Support and ESU windows (2020-01-14 and 2023-01-10) are also long past. In this estate that host is PAY-01 (198.51.100.10), a payment-messaging server, which makes it the single highest-priority remediation item in the assessment. Build 9600 hosts are the Exchange servers CAS-01, CAS-02 and MBX-01; Windows Server 2012 R2 left Extended Support on 2023-10-10 and the final paid ESU year ends 2026-10-13, so even an ESU-covered host has under a month of cover remaining. Build 19041 is the version 2004 servicing branch, which reached end of servicing on 2021-12-14 for the client and Server SAC editions alike, so the client-versus-server ambiguity in the netexec label does not change the verdict.\n\nIMPORTANT - do not use the nmap 445/tcp banner for this finding. nmap labels 100 the first scope hosts and 13 the second scope hosts 'Microsoft Windows Server 2008 R2 - 2012 microsoft-ds', but that is a wide fingerprint range, not a version. It was disproved directly against this data: 198.51.100.10 (DC-02) carries that banner while netexec reports Windows Server 2019 Standard build 17763, and 198.51.100.10 (APP-10) carries it while netexec reports Windows Server 2016 Standard build 14393. Reporting those 113 hosts as end-of-life would be a mass false positive.\n\nEqually, the generic netexec label 'Windows 10 / Server 2019 Build 17763' does not indicate a client operating system, and the words 'Server 2019' inside it are part of netexec's bucket text rather than a read of the installed release. The label is a build-number fallback: netexec reads the edition string from the SMBv1 session-setup native-OS field, and where SMBv1 is disabled it names the release from the build number instead. Builds shared between a Windows 10 client and a Windows Server release (14393, 17763, 19041) therefore fall into the ambiguous 'Windows 10 / Server ...' bucket, while a build unique to one server release (20348) is still named specifically. The scope-1 data bears this out only in one direction: all 108 hosts carrying a generic 'Windows 10 / Server ...' label report (SMBv1:False), but the converse does not hold - of the 134 hosts carrying a specific release string, 100 report (SMBv1:True) and 34 report (SMBv1:False), the latter being the Windows Server 2022 build 20348 hosts. Builds 14393 and 17763 are treated here as the corresponding still-supported Windows Server releases. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect measured on this host. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2008-r2",
+    "https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2012-r2",
+    "https://learn.microsoft.com/en-us/windows/release-health/release-information",
+    "https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2016",
+    "https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates"
+   ],
+   "source_files": [
+    "auth-status.txt"
+   ],
+   "detection_logic": "PARSE auth-status.txt: keep only lines containing the literal '[*]' (netexec SMB banner lines; the '[+]' and '[-]' lines are credential results and carry no OS string). Extract with r'^SMB\\s+(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\s+445\\s+(?P<netbios>\\S+)\\s+\\[\\*\\]\\s+(?P<os>.*?)\\s+\\(name:'. Deduplicate on ip - this yields 242 unique hosts for the first scope and 60 for the second scope. For each deduplicated (ip, netbios, os) tuple, walk eol_table in order and take the FIRST row whose re.search(row['match'], os) is truthy. Compute effective = row['extended_eol_date'] if it is not null else row['eol_date']; emit ONE finding per ip, reported against port 445/tcp service 'microsoft-ds', if and only if effective is not null AND effective < '2026-09-23'. Testing eol_date alone here would wrongly flag all 93 Windows Server 2016 hosts and all 110 Windows Server 2019 hosts in scope 1, whose mainstream support has ended but whose Extended Support runs to 2027-01-12 and 2029-01-09. Bind {version} = the raw os string, {hostname} = the netbios field, {detail} = row['note']. EXCLUSION (mandatory): never derive this finding from the service-cves.txt 445/tcp version string 'Microsoft Windows Server 2008 R2 - 2012 microsoft-ds'; that is an nmap fingerprint range and is contradicted by auth-status.txt on the same hosts. auth-status.txt is the only authoritative source for this entry. Expected result: the first scope = 5 hosts (198.51.100.10 PAY-01 build 7600; 198.51.100.10 CAS-02, 198.51.100.10 CAS-01, 198.51.100.10 MBX-01 build 9600; 198.51.100.10 HOST-14 build 19041); the second scope = 3 hosts (198.51.100.10 SRV-06 build 19041 x64; 198.51.100.10 WKS-01 build 19041 x32; 198.51.100.10 VOICE-01 build 19041 x64, added by the 2026-09-30 retest). The 14393, 17763 and 20348 hosts MUST NOT produce a finding. The 7 the second scope hosts whose os string is 'Unix - Samba' fall through all rows and are handled by samba-release-lifecycle-unconfirmed.",
+   "eol_table": [
+    {
+     "match": "Windows Server 2008 R2\\b.*\\b7600\\b",
+     "product": "Microsoft Windows Server",
+     "release": "2008 R2 (build 7600, RTM - Service Pack 1 never applied)",
+     "eol_date": "2013-04-09",
+     "extended_eol_date": "2020-01-14",
+     "note": "Build 7600 is the RTM build; Service Pack 1 would report build 7601. Microsoft ended all servicing of the RTM build on 2013-04-09. Even had SP1 been applied, Extended Support ended 2020-01-14 and the final Extended Security Update year ended 2023-01-10."
+    },
+    {
+     "match": "Windows Server 2012 R2\\b.*\\b9600\\b",
+     "product": "Microsoft Windows Server",
+     "release": "2012 R2 (build 9600)",
+     "eol_date": "2018-10-09",
+     "extended_eol_date": "2023-10-10",
+     "note": "Windows Server 2012 R2 left Extended Support on 2023-10-10. Paid Extended Security Updates are available for three years only and the final year ends 2026-10-13; confirm ESU enrolment for this host or treat it as entirely unpatched."
+    },
+    {
+     "match": "Build 19041\\b",
+     "product": "Microsoft Windows",
+     "release": "Windows 10 / Windows Server, version 2004 (build 19041)",
+     "eol_date": "2021-12-14",
+     "extended_eol_date": null,
+     "note": "Build 19041 is the version 2004 servicing branch. End of servicing was 2021-12-14 for the Windows 10 client editions and for Windows Server version 2004 (Semi-Annual Channel) alike, so the client/server ambiguity in the netexec label does not change the verdict. There is no Extended Security Update programme for this branch."
+    },
+    {
+     "match": "\\b14393\\b",
+     "product": "Microsoft Windows Server",
+     "release": "2016 (build 14393)",
+     "eol_date": "2022-01-11",
+     "extended_eol_date": "2027-01-12",
+     "note": "SUPPORTED - in Extended Support until 2027-01-12. Do not emit."
+    },
+    {
+     "match": "\\b17763\\b",
+     "product": "Microsoft Windows Server",
+     "release": "2019 (build 17763)",
+     "eol_date": "2024-01-09",
+     "extended_eol_date": "2029-01-09",
+     "note": "SUPPORTED - in Extended Support until 2029-01-09. Do not emit."
+    },
+    {
+     "match": "\\b20348\\b",
+     "product": "Microsoft Windows Server",
+     "release": "2022 (build 20348)",
+     "eol_date": "2026-10-13",
+     "extended_eol_date": "2031-10-14",
+     "note": "SUPPORTED - mainstream support ends 2026-10-13, Extended Support to 2031-10-14. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "apache-httpd-22-end-of-life",
+   "name": "Apache HTTP Server 2.2.x End Of Life Detection",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "The remote web server identifies itself as Apache HTTP Server 2.2.x. The Apache HTTP Server Project retired the entire 2.2 branch on 2017-07-11 with the release of 2.2.34, the final release of that line. No security patch of any kind has been issued for 2.2.x since that date, and the project's published position is that all 2.2 users must migrate to 2.4.x.",
+   "detection_result_tpl": "The HTTP service on {ip}:{port}/tcp returned the server banner '{version}'. The Apache HTTP Server 2.2 branch reached end of life on 2017-07-11 with final release 2.2.34 and has received no security updates since.",
+   "impact": "Every Apache vulnerability disclosed since July 2017 that affects the 2.2 code base is permanently unpatched on this host, including the optionally-loaded modules shipped with it. The banner also advertises DAV/2, so mod_dav is loaded; WebDAV methods substantially widen the attack surface and, if write access is misconfigured, permit file upload to the web root and therefore code execution.",
+   "solution": "Migrate the affected virtual hosts to a currently maintained Apache HTTP Server 2.4.x release, which is already in use elsewhere in this estate, and retire the 2.2 installation. Where the application bundling Apache cannot be moved, place it behind a maintained reverse proxy that terminates the client connection, disable mod_dav unless WebDAV is genuinely required, and restrict the listening ports to the specific client networks that need them.",
+   "solution_type": "VendorFix",
+   "affected": "Apache HTTP Server 2.2.x on all platforms (observed here as 2.2.25 on Windows 64-bit with mod_dav).",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "The observed release is 2.2.25, published in July 2013 - four years before even the end of the 2.2 branch, so this installation is missing both the final 2.2 patches and the nine years of 2.4 maintenance that followed. It carries particular weight here because all three instances (ports 9000, 9010 and 9011) run on 198.51.100.10 / PAY-01, the same payment-messaging host that windows-os-end-of-life flags as Windows Server 2008 R2 build 7600. A single host therefore stacks an operating system unsupported since 2013 with a web server unsupported since 2017, and it is the highest-priority remediation target in this assessment. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect measured on this host. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://httpd.apache.org/security_report.html",
+    "https://endoflife.date/apache-http-server",
+    "https://archive.apache.org/dist/httpd/Announcement2.2.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] starts with 'http' or 'ssl/http'. EMIT: for each record, walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. Compute the row's EFFECTIVE end-of-support date as effective = row['extended_eol_date'] if row['extended_eol_date'] is not null else row['eol_date']. Emit ONE finding per (ip, port) if and only if effective is not null AND effective < '2026-09-23' (the scan date). THIS TWO-FIELD RULE IS MANDATORY AND MUST NOT BE SIMPLIFIED TO A TEST ON eol_date ALONE: in this schema 'eol_date' is the END OF MAINSTREAM SUPPORT and 'extended_eol_date' is the END OF EXTENDED SUPPORT, and a product is only unsupported once the LATTER has passed. Testing eol_date alone produces mass false positives - it would, for example, report every SQL Server 2019 instance (mainstream ended 2025-02-28, extended runs to 2030-01-08) and every Windows Server 2016 and 2019 host as end-of-life. NOTE for rendering: the two-phase split applies to vendors that operate one (Microsoft, Oracle). For single-phase projects (Apache httpd, Apache Tomcat, PostgreSQL, CPython, nginx) extended_eol_date is null and eol_date IS the one and only end-of-life date - render it as 'reached end of life on <date>', never as 'mainstream support ended'. Never emit for a row whose effective date is null or in the future; those rows exist only so the lookup is complete and so supported releases are positively identified and suppressed. The Apache version also appears on the following '|_http-server-header:' line (e.g. '|_http-server-header: Apache/2.2.25 (Win64) DAV/2'); that line may be used to corroborate but the authoritative match is the VERSION column of the port line. Expected result: the first scope = 1 host / 3 ports (198.51.100.10 on 9000, 9010, 9011). the second scope = none. The the first scope host 198.51.100.10 (Apache httpd 2.4.66) and the the second scope host 198.51.100.10 (Apache httpd 2.4.58) MUST NOT produce a finding - 2.4.x is the maintained branch. The 12 the first scope hosts whose banner is the bare string 'Apache httpd' with no version, and the 19 '|_http-server-header: Apache' / 2 'Apache/2' lines, MUST NOT produce a finding either: no version is disclosed, so no lifecycle judgement is possible.",
+   "eol_table": [
+    {
+     "match": "Apache httpd 1\\.3\\.",
+     "product": "Apache HTTP Server",
+     "release": "1.3.x",
+     "eol_date": "2010-02-03",
+     "extended_eol_date": null
+    },
+    {
+     "match": "Apache httpd 2\\.0\\.",
+     "product": "Apache HTTP Server",
+     "release": "2.0.x",
+     "eol_date": "2013-07-10",
+     "extended_eol_date": null
+    },
+    {
+     "match": "Apache httpd 2\\.2\\.",
+     "product": "Apache HTTP Server",
+     "release": "2.2.x (final release 2.2.34)",
+     "eol_date": "2017-07-11",
+     "extended_eol_date": null
+    },
+    {
+     "match": "Apache httpd 2\\.4\\.",
+     "product": "Apache HTTP Server",
+     "release": "2.4.x",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "note": "SUPPORTED - 2.4.x is the current maintained branch and has no announced end-of-life date. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "oracle-weblogic-end-of-life",
+   "name": "Oracle WebLogic Server 11gR1 (198.51.100.10) End Of Life Detection",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "The remote host runs Oracle WebLogic Server 198.51.100.10, the terminal patch set of WebLogic Server 11g Release 1. Under Oracle's Lifetime Support Policy for Oracle Fusion Middleware, Premier Support for this release ended in December 2018 and Extended Support ended on 2021-12-31. The release is now in Sustaining Support only, which explicitly excludes new security alerts and Critical Patch Updates, so no Oracle CPU since January 2022 has been produced for it.",
+   "detection_result_tpl": "The service on {ip}:{port}/tcp identified itself as '{version}'. Oracle WebLogic Server 198.51.100.10 (11gR1) left Extended Support on 2021-12-31 and now receives Sustaining Support only, which does not include security patches or Critical Patch Updates.",
+   "impact": "WebLogic has one of the most heavily weaponised vulnerability histories of any Java application server: the T3 and IIOP deserialisation chains and the console and web-services RCE families are routinely exploited unauthenticated for remote code execution as the WebLogic process owner, and are present in commodity exploit kits and ransomware tooling. The banner shows the T3 protocol is enabled, which is the primary vector for that class. Because no Oracle Critical Patch Update since January 2022 applies to this release, any such defect disclosed since then is permanently unpatched.",
+   "solution": "Upgrade to Oracle WebLogic Server 14.1.1.0 or 14.1.2.0, both inside their support windows. 14.1.1.0 is already deployed on five scope-1 hosts in this estate, so it is the lower-friction target; 14.1.2.0 does not appear anywhere in either scope. Until the upgrade completes, block the T3 and T3S protocols at the network boundary and via a WebLogic connection filter (weblogic.security.net.ConnectionFilterImpl), restrict access to the administration console and the /wls-wsat, /_async and /console-help contexts to an administrative network, and run the WebLogic process under a low-privilege service account.",
+   "solution_type": "VendorFix",
+   "affected": "Oracle WebLogic Server 198.51.100.10 (Fusion Middleware 11g Release 1) on all platforms.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "198.51.100.10 was released in February 2012 and was the last patch set for the 11gR1 line; there is no later 10.3.x to move to, so the only remediation is a major-version upgrade. In this estate the affected hosts include 198.51.100.10 and 198.51.100.10, which are also AIX hosts exposing telnet (23/tcp), rlogin (513/tcp) and rsh/kshell (544/tcp), so the WebLogic exposure compounds a weak administrative-access posture on the same machines. Note that this entry deliberately covers only 198.51.100.10: the 12.2.1.3 and 12.2.1.4 instances also present in this estate have a less certain support status and are reported separately under oracle-weblogic-12c-lifecycle-unconfirmed rather than being asserted as end-of-life here. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect measured on this host. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://www.oracle.com/us/support/library/lifetime-support-middleware-069163.pdf",
+    "https://www.oracle.com/security-alerts/",
+    "https://support.oracle.com/knowledge/Middleware/1664916_1.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) EMIT: for each record, walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. Compute the row's EFFECTIVE end-of-support date as effective = row['extended_eol_date'] if row['extended_eol_date'] is not null else row['eol_date']. Emit ONE finding per (ip, port) if and only if effective is not null AND effective < '2026-09-23' (the scan date). THIS TWO-FIELD RULE IS MANDATORY AND MUST NOT BE SIMPLIFIED TO A TEST ON eol_date ALONE: in this schema 'eol_date' is the END OF MAINSTREAM SUPPORT and 'extended_eol_date' is the END OF EXTENDED SUPPORT, and a product is only unsupported once the LATTER has passed. Testing eol_date alone produces mass false positives - it would, for example, report every SQL Server 2019 instance (mainstream ended 2025-02-28, extended runs to 2030-01-08) and every Windows Server 2016 and 2019 host as end-of-life. NOTE for rendering: the two-phase split applies to vendors that operate one (Microsoft, Oracle). For single-phase projects (Apache httpd, Apache Tomcat, PostgreSQL, CPython, nginx) extended_eol_date is null and eol_date IS the one and only end-of-life date - render it as 'reached end of life on <date>', never as 'mainstream support ended'. Never emit for a row whose effective date is null or in the future; those rows exist only so the lookup is complete and so supported releases are positively identified and suppressed. Match against the VERSION column regardless of service name: in this data the 198.51.100.10 banner appears on service 'http'. Expected result: the first scope = 4 hosts / 4 ports (198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10). the second scope = none. The 5 the first scope hosts on WebLogic 14.1.1.0 MUST NOT produce a finding (supported). The 12.2.1.3 and 12.2.1.4 hosts MUST NOT produce a finding from this entry.",
+   "eol_table": [
+    {
+     "match": "WebLogic (?:Server )?10\\.3\\.6\\.0",
+     "product": "Oracle WebLogic Server",
+     "release": "11gR1 (198.51.100.10)",
+     "eol_date": "2018-12-31",
+     "extended_eol_date": "2021-12-31"
+    },
+    {
+     "match": "WebLogic .*14\\.1\\.1\\.0",
+     "product": "Oracle WebLogic Server",
+     "release": "14.1.1.0",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "note": "SUPPORTED at the scan date under Oracle's Lifetime Support Policy. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "oracle-database-end-of-life",
+   "name": "Oracle Database End Of Life Detection (TNS Listener Version)",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "The Oracle TNS listener on the remote host advertises a database home version that has passed the end of Oracle's Extended Support window. The listener version tracks the version of the Oracle Home it belongs to, so an 11.2.0.1.0 or 12.1.0.2.0 listener indicates an Oracle Database 11g Release 2 or 12c Release 1 installation. Both releases are in Sustaining Support only, which does not include Critical Patch Updates, so neither receives security fixes.",
+   "detection_result_tpl": "The Oracle TNS listener on {ip}:{port}/tcp reported '{version}'. {detail}",
+   "impact": "An unpatched Oracle Database is a direct route to the bank's most sensitive data. Oracle Critical Patch Updates for these releases regularly addressed unauthenticated network-exploitable defects in the listener, in Java in the database and in the XML DB HTTP interface; none of those fixes is available for an installation in Sustaining Support. The listeners here are reachable from the scanning host and disclose their version to an unauthenticated client. Note that the banners also carry '(unauthorized)', meaning the listener refused the status command and nmap derived the version from that refusal; some administrative restriction is therefore already in place, and no conclusion about valid node checking or a listener password should be drawn from this finding either way.",
+   "solution": "Upgrade each affected database to Oracle Database 19c or 23ai, both inside their support windows; 19c is already present in this estate. Until then, apply the Oracle-documented listener hardening - set ADMIN_RESTRICTIONS_<listener>=ON, configure valid node checking (TCP.VALIDNODE_CHECKING and TCP.INVITED_NODES) to the application servers only, and restrict TCP/1521 at the network layer to those hosts.",
+   "solution_type": "VendorFix",
+   "affected": "Oracle Database 11g Release 2 (11.2.0.1) and Oracle Database 12c Release 1 (12.1.0.2), all editions.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "Oracle Database 11.2 left Extended Support on 2020-12-31, and 11.2.0.1 specifically is the base release of 11gR2 that was superseded by the 11.2.0.4 terminal patch set years earlier, so it is very substantially behind even within its own line. Oracle Database 12.1 left Extended Support on 2022-07-31. Note that 8 the first scope and 7 the second scope listeners report version '0.0.0.0.0', which means the listener has been configured to suppress its version; those hosts cannot be assessed from the banner and are deliberately excluded rather than assumed vulnerable. The single 19.0.0.0.0 listener in each scope is inside its support window. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect measured on this host. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://www.oracle.com/us/support/library/lifetime-support-technology-069183.pdf",
+    "https://www.oracle.com/security-alerts/",
+    "https://docs.oracle.com/en/database/oracle/oracle-database/19/netag/"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] == 'oracle-tns'. EMIT: for each record, walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. Compute the row's EFFECTIVE end-of-support date as effective = row['extended_eol_date'] if row['extended_eol_date'] is not null else row['eol_date']. Emit ONE finding per (ip, port) if and only if effective is not null AND effective < '2026-09-23' (the scan date). THIS TWO-FIELD RULE IS MANDATORY AND MUST NOT BE SIMPLIFIED TO A TEST ON eol_date ALONE: in this schema 'eol_date' is the END OF MAINSTREAM SUPPORT and 'extended_eol_date' is the END OF EXTENDED SUPPORT, and a product is only unsupported once the LATTER has passed. Testing eol_date alone produces mass false positives - it would, for example, report every SQL Server 2019 instance (mainstream ended 2025-02-28, extended runs to 2030-01-08) and every Windows Server 2016 and 2019 host as end-of-life. NOTE for rendering: the two-phase split applies to vendors that operate one (Microsoft, Oracle). For single-phase projects (Apache httpd, Apache Tomcat, PostgreSQL, CPython, nginx) extended_eol_date is null and eol_date IS the one and only end-of-life date - render it as 'reached end of life on <date>', never as 'mainstream support ended'. Never emit for a row whose effective date is null or in the future; those rows exist only so the lookup is complete and so supported releases are positively identified and suppressed. Bind {detail} = row['note']. Expected result: the first scope = 13 hosts / 13 ports (9 on 11.2.0.1.0, 4 on 12.1.0.2.0). the second scope = none. Listeners reporting '0.0.0.0.0' (8 the first scope, 7 the second scope), the bare 'Oracle TNS Listener (unauthorized)' banner with no version (3 the second scope), and 19.0.0.0.0 (1 the first scope, 1 the second scope) MUST NOT produce a finding.",
+   "eol_table": [
+    {
+     "match": "Oracle TNS listener 11\\.2\\.0\\.1\\.0",
+     "product": "Oracle Database",
+     "release": "11g Release 2 (11.2.0.1)",
+     "eol_date": "2015-01-31",
+     "extended_eol_date": "2020-12-31",
+     "note": "Oracle Database 11g Release 2 left Premier Support on 2015-01-31 and Extended Support on 2020-12-31; it is now in Sustaining Support, which excludes Critical Patch Updates. 11.2.0.1 is additionally the base release, superseded by the 11.2.0.4 terminal patch set."
+    },
+    {
+     "match": "Oracle TNS listener 12\\.1\\.0\\.2\\.0",
+     "product": "Oracle Database",
+     "release": "12c Release 1 (12.1.0.2)",
+     "eol_date": "2018-07-31",
+     "extended_eol_date": "2022-07-31",
+     "note": "Oracle Database 12c Release 1 left Premier Support on 2018-07-31 and Extended Support on 2022-07-31; it is now in Sustaining Support, which excludes Critical Patch Updates."
+    },
+    {
+     "match": "Oracle TNS listener 19\\.0\\.0\\.0\\.0",
+     "product": "Oracle Database",
+     "release": "19c",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "note": "SUPPORTED at the scan date - 19c is Oracle's long-term-support release. Do not emit."
+    },
+    {
+     "match": "Oracle TNS listener 0\\.0\\.0\\.0\\.0",
+     "product": "Oracle Database",
+     "release": "version suppressed by listener configuration",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "note": "NOT ASSESSABLE - the listener is configured to hide its version. Do not emit; no lifecycle judgement is possible from the banner."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "postgresql-end-of-life",
+   "name": "PostgreSQL End Of Life Detection",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "The remote host runs a PostgreSQL major version that has passed its end-of-life date under the PostgreSQL Global Development Group's versioning policy. The project supports each major version for five years from its initial release and issues no patches of any kind afterwards - there is no extended or paid support stream from the community project.",
+   "detection_result_tpl": "The PostgreSQL service on {ip}:{port}/tcp was fingerprinted as '{version}'. {detail}",
+   "impact": "Defects disclosed after the end-of-life date - including authentication bypass, privilege escalation to the database superuser, and the SCRAM and libpq protocol flaws addressed in later releases - remain permanently unpatched. A compromised PostgreSQL superuser account permits arbitrary file read and write as the postgres operating-system user, and via untrusted procedural languages or COPY ... PROGRAM, operating-system command execution on the host.",
+   "solution": "Upgrade to a PostgreSQL major version that is still in the supported five-year window - at the time of this assessment that is 14 and later, with 17 and 18 the natural targets for a migration that should not need repeating soon using pg_upgrade or a dump-and-restore. Until then, restrict TCP/5432 to the specific application hosts that require it, review pg_hba.conf to ensure no 'trust' or host-wide entries remain, and enforce scram-sha-256 authentication.",
+   "solution_type": "VendorFix",
+   "affected": "PostgreSQL 9.4.x, 9.5.x and 11.x.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "nmap fingerprints PostgreSQL by behaviour rather than by a version string, so it reports a range of candidate releases rather than an exact version. That imprecision does not affect the verdict here: every release in each reported range is end-of-life. The range '9.4.16 - 9.4.21, 9.5.20' spans only 9.4 (end of life 2020-02-13) and 9.5 (end of life 2021-02-11), and the range '11.3 - 11.9' lies entirely within major version 11 (end of life 2023-11-09). The 9.4/9.5 instance is additionally identified by nmap as an Alpine container image, which suggests a container that has not been rebuilt from a current base image in several years - the remediation there is to rebuild the image rather than to patch the running host. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect measured on this host. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://www.postgresql.org/support/versioning/",
+    "https://endoflife.date/postgresql"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] == 'postgresql'. EMIT: for each record, walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. Compute the row's EFFECTIVE end-of-support date as effective = row['extended_eol_date'] if row['extended_eol_date'] is not null else row['eol_date']. Emit ONE finding per (ip, port) if and only if effective is not null AND effective < '2026-09-23' (the scan date). THIS TWO-FIELD RULE IS MANDATORY AND MUST NOT BE SIMPLIFIED TO A TEST ON eol_date ALONE: in this schema 'eol_date' is the END OF MAINSTREAM SUPPORT and 'extended_eol_date' is the END OF EXTENDED SUPPORT, and a product is only unsupported once the LATTER has passed. Testing eol_date alone produces mass false positives - it would, for example, report every SQL Server 2019 instance (mainstream ended 2025-02-28, extended runs to 2030-01-08) and every Windows Server 2016 and 2019 host as end-of-life. NOTE for rendering: the two-phase split applies to vendors that operate one (Microsoft, Oracle). For single-phase projects (Apache httpd, Apache Tomcat, PostgreSQL, CPython, nginx) extended_eol_date is null and eol_date IS the one and only end-of-life date - render it as 'reached end of life on <date>', never as 'mainstream support ended'. Never emit for a row whose effective date is null or in the future; those rows exist only so the lookup is complete and so supported releases are positively identified and suppressed. Bind {detail} = row['note']. Note that the eol_table 'match' values are anchored on the major-version prefix that nmap emits, so they tolerate the version RANGE that this fingerprint produces. Expected result: the first scope = 2 hosts / 2 ports (198.51.100.10 'PostgreSQL DB 9.4.16 - 9.4.21, 9.5.20 (Docker apline image)' and 198.51.100.10 'PostgreSQL DB 11.3 - 11.9'). the second scope = none.",
+   "eol_table": [
+    {
+     "match": "PostgreSQL DB 9\\.4",
+     "product": "PostgreSQL",
+     "release": "9.4.x (fingerprint range also spans 9.5.20)",
+     "eol_date": "2020-02-13",
+     "extended_eol_date": null,
+     "note": "PostgreSQL 9.4 reached end of life on 2020-02-13. The reported fingerprint range also includes 9.5.20, and PostgreSQL 9.5 reached end of life on 2021-02-11, so every candidate release in the range is unsupported."
+    },
+    {
+     "match": "PostgreSQL DB 9\\.5",
+     "product": "PostgreSQL",
+     "release": "9.5.x",
+     "eol_date": "2021-02-11",
+     "extended_eol_date": null,
+     "note": "PostgreSQL 9.5 reached end of life on 2021-02-11."
+    },
+    {
+     "match": "PostgreSQL DB 9\\.6",
+     "product": "PostgreSQL",
+     "release": "9.6.x",
+     "eol_date": "2021-11-11",
+     "extended_eol_date": null,
+     "note": "PostgreSQL 9.6 reached end of life on 2021-11-11."
+    },
+    {
+     "match": "PostgreSQL DB 10\\.",
+     "product": "PostgreSQL",
+     "release": "10.x",
+     "eol_date": "2022-11-10",
+     "extended_eol_date": null,
+     "note": "PostgreSQL 10 reached end of life on 2022-11-10."
+    },
+    {
+     "match": "PostgreSQL DB 11\\.",
+     "product": "PostgreSQL",
+     "release": "11.x",
+     "eol_date": "2023-11-09",
+     "extended_eol_date": null,
+     "note": "PostgreSQL 11 reached end of life on 2023-11-09. Every release in the reported 11.3 - 11.9 fingerprint range falls within this unsupported major version."
+    },
+    {
+     "match": "PostgreSQL DB 12\\.",
+     "product": "PostgreSQL",
+     "release": "12.x",
+     "eol_date": "2024-11-21",
+     "extended_eol_date": null,
+     "note": "PostgreSQL 12 reached end of life on 2024-11-21, the date of its final minor release (12.22)."
+    },
+    {
+     "match": "PostgreSQL DB 13\\.",
+     "product": "PostgreSQL",
+     "release": "13.x",
+     "eol_date": "2025-11-13",
+     "extended_eol_date": null
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "python-runtime-end-of-life",
+   "name": "Python Runtime End Of Life Detection",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "A web application on the remote host discloses the Python interpreter version it runs on, and that version has passed its end-of-life date on the CPython release schedule. CPython feature releases receive five years of support, of which the final eighteen months are security-fix only; after the end-of-life date the core developers publish no further source patches, including for remotely exploitable defects.",
+   "detection_result_tpl": "The HTTP service on {ip}:{port}/tcp returned the banner '{version}', disclosing the underlying Python interpreter version. {detail}",
+   "impact": "The interpreter and its bundled standard library are permanently unpatched, which matters most for the network-facing modules an application of this kind relies on - ssl, http.server, urllib, zipfile, tarfile and the email parser have all received security fixes since this version's end of life. Because the banner also reveals the Werkzeug version, the service discloses an exact software inventory, which narrows the work of identifying applicable published vulnerabilities without any further probing. No exploitation was attempted or demonstrated during this assessment.",
+   "solution": "Rebuild the application on a supported CPython release (3.12 or later at the time of this assessment) and redeploy. Separately, suppress the version banner: run the application behind a production WSGI server rather than the Werkzeug development server, and configure the reverse proxy to strip or overwrite the Server header. The Werkzeug development server is not intended for production use and should not be exposed on a network interface at all.",
+   "solution_type": "VendorFix",
+   "affected": "CPython 3.8.x, and any application running on it (observed here behind Werkzeug 3.0.3).",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "Python 3.8 reached end of life on 2024-10-07. Python 3.8.10 is the interpreter shipped with Ubuntu 20.04 LTS, whose standard-support window also closed on 2025-05-31, so the platform underneath is likely to be as far behind as the runtime unless an Ubuntu Pro / ESM subscription is in place. A distribution-packaged interpreter may still receive vendor backports under such a subscription, so confirm the packaging source before concluding the host is entirely unpatched - although in this case the service is exposed on Windows hosts (198.51.100.10 and 198.51.100.10), which makes a vendor-backported Linux build unlikely. The exposure of a Werkzeug development server on a network port is a finding in its own right independent of the version. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect measured on this host. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://devguide.python.org/versions/",
+    "https://endoflife.date/python",
+    "https://werkzeug.palletsprojects.com/en/stable/serving/"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] starts with 'http' or 'ssl/http'. EMIT: for each record, walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. Compute the row's EFFECTIVE end-of-support date as effective = row['extended_eol_date'] if row['extended_eol_date'] is not null else row['eol_date']. Emit ONE finding per (ip, port) if and only if effective is not null AND effective < '2026-09-23' (the scan date). THIS TWO-FIELD RULE IS MANDATORY AND MUST NOT BE SIMPLIFIED TO A TEST ON eol_date ALONE: in this schema 'eol_date' is the END OF MAINSTREAM SUPPORT and 'extended_eol_date' is the END OF EXTENDED SUPPORT, and a product is only unsupported once the LATTER has passed. Testing eol_date alone produces mass false positives - it would, for example, report every SQL Server 2019 instance (mainstream ended 2025-02-28, extended runs to 2030-01-08) and every Windows Server 2016 and 2019 host as end-of-life. NOTE for rendering: the two-phase split applies to vendors that operate one (Microsoft, Oracle). For single-phase projects (Apache httpd, Apache Tomcat, PostgreSQL, CPython, nginx) extended_eol_date is null and eol_date IS the one and only end-of-life date - render it as 'reached end of life on <date>', never as 'mainstream support ended'. Never emit for a row whose effective date is null or in the future; those rows exist only so the lookup is complete and so supported releases are positively identified and suppressed. Bind {detail} = row['note']. The same version also appears on the following '|_http-server-header: Werkzeug/3.0.3 Python/3.8.10' line and may be used to corroborate. Expected result: the first scope = 2 hosts / 2 ports (198.51.100.10 and 198.51.100.10, both 8080/tcp 'Werkzeug httpd 3.0.3 (Python 3.8.10)'). the second scope = none.",
+   "eol_table": [
+    {
+     "match": "Python 2\\.7",
+     "product": "CPython",
+     "release": "2.7",
+     "eol_date": "2020-01-01",
+     "extended_eol_date": null
+    },
+    {
+     "match": "Python 3\\.6",
+     "product": "CPython",
+     "release": "3.6",
+     "eol_date": "2021-12-23",
+     "extended_eol_date": null
+    },
+    {
+     "match": "Python 3\\.7",
+     "product": "CPython",
+     "release": "3.7",
+     "eol_date": "2023-06-27",
+     "extended_eol_date": null
+    },
+    {
+     "match": "Python 3\\.8",
+     "product": "CPython",
+     "release": "3.8",
+     "eol_date": "2024-10-07",
+     "extended_eol_date": null,
+     "note": "CPython 3.8 reached end of life on 2024-10-07 and receives no further source-level security patches. Python 3.8.10 is the interpreter shipped with Ubuntu 20.04 LTS, whose standard support also ended (2025-05-31)."
+    },
+    {
+     "match": "Python 3\\.9",
+     "product": "CPython",
+     "release": "3.9",
+     "eol_date": "2025-10-31",
+     "extended_eol_date": null
+    },
+    {
+     "match": "Python 3\\.10",
+     "product": "CPython",
+     "release": "3.10",
+     "eol_date": "2026-10-31",
+     "extended_eol_date": null,
+     "note": "SUPPORTED at the scan date (security-fix phase until 2026-10-31). Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "microsoft-iis-end-of-life",
+   "name": "Microsoft Internet Information Services End Of Life Detection",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "The remote web server identifies itself as Microsoft IIS 8.5. IIS is not licensed or serviced independently of Windows: each IIS major version ships with, and is supported for exactly as long as, one Windows Server release. IIS 8.5 ships only with Windows Server 2012 R2, whose Extended Support ended on 2023-10-10, so an IIS 8.5 banner is a positive indicator of an unsupported Windows Server 2012 R2 host.",
+   "detection_result_tpl": "The HTTP service on {ip}:{port}/tcp returned the server banner '{version}'. IIS 8.5 ships exclusively with Windows Server 2012 R2, which left Extended Support on 2023-10-10; the web server is therefore unsupported together with its operating system.",
+   "impact": "IIS is fronted by the kernel-mode HTTP stack (http.sys), which parses requests before they reach the user-mode IIS worker process; defects in that stack have historically been wormable and exploitable pre-authentication, and defects in IIS itself have been exploitable against the worker process. No fix has been issued for this version since its operating system left support, and because the web server cannot be upgraded independently of Windows, there is no patching path that does not involve migrating the host.",
+   "solution": "Migrate the hosted sites and applications to a supported Windows Server release (2022 or 2025) running IIS 10.0, which is already the standard elsewhere in this estate. Until the migration completes, confirm Extended Security Update enrolment for the underlying Windows Server 2012 R2 host, restrict the listening ports to the required client networks, and remove the Server response header via a URL Rewrite outbound rule or requestFiltering/removeServerHeader so the version is no longer disclosed.",
+   "solution_type": "VendorFix",
+   "affected": "Microsoft Internet Information Services 8.5 on Windows Server 2012 R2.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "The IIS-to-Windows binding is fixed and documented: IIS 7.5 = Windows Server 2008 R2, IIS 8.0 = Windows Server 2012, IIS 8.5 = Windows Server 2012 R2, IIS 10.0 = Windows Server 2016 and later. That makes the IIS banner a reliable unauthenticated proxy for the operating system version, which is valuable in scope 2 where no SMB authentication succeeded. In this data the mapping is confirmed independently: the three IIS 8.5 hosts (198.51.100.10, 198.51.100.10, 198.51.100.10) are exactly the three hosts netexec reports as Windows Server 2012 R2 build 9600. This finding therefore co-occurs with windows-os-end-of-life on the same hosts, which is the expected scanner behaviour and does not inflate the host risk score, since that score is the maximum CVSS observed on the host rather than a sum. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect measured on this host. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2012-r2",
+    "https://learn.microsoft.com/en-us/iis/get-started/whats-new-in-iis-10/",
+    "https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates"
+   ],
+   "source_files": [
+    "service-cves.txt",
+    "auth-status.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] starts with 'http' or 'ssl/http'. EMIT: for each record, walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. Compute the row's EFFECTIVE end-of-support date as effective = row['extended_eol_date'] if row['extended_eol_date'] is not null else row['eol_date']. Emit ONE finding per (ip, port) if and only if effective is not null AND effective < '2026-09-23' (the scan date). THIS TWO-FIELD RULE IS MANDATORY AND MUST NOT BE SIMPLIFIED TO A TEST ON eol_date ALONE: in this schema 'eol_date' is the END OF MAINSTREAM SUPPORT and 'extended_eol_date' is the END OF EXTENDED SUPPORT, and a product is only unsupported once the LATTER has passed. Testing eol_date alone produces mass false positives - it would, for example, report every SQL Server 2019 instance (mainstream ended 2025-02-28, extended runs to 2030-01-08) and every Windows Server 2016 and 2019 host as end-of-life. NOTE for rendering: the two-phase split applies to vendors that operate one (Microsoft, Oracle). For single-phase projects (Apache httpd, Apache Tomcat, PostgreSQL, CPython, nginx) extended_eol_date is null and eol_date IS the one and only end-of-life date - render it as 'reached end of life on <date>', never as 'mainstream support ended'. Never emit for a row whose effective date is null or in the future; those rows exist only so the lookup is complete and so supported releases are positively identified and suppressed. The banner is corroborated by the following '|_http-server-header: Microsoft-IIS/8.5' line (6 occurrences in the first scope) and, where SMB data exists, by the auth-status.txt OS string for the same ip containing 'Windows Server 2012 R2'. Corroboration is optional - the IIS version alone determines the finding. Expected result: the first scope = 3 hosts / 6 ports (198.51.100.10, 198.51.100.10, 198.51.100.10). the second scope = none. The 59 the first scope and 11 the second scope hosts running 'Microsoft IIS httpd 10.0' MUST NOT produce a finding. 'Microsoft HTTPAPI httpd 2.0' is the http.sys/WinRM listener, not IIS, and MUST NOT be matched.",
+   "eol_table": [
+    {
+     "match": "Microsoft IIS httpd 6\\.0",
+     "product": "Microsoft IIS",
+     "release": "6.0 (Windows Server 2003)",
+     "eol_date": "2010-07-13",
+     "extended_eol_date": "2015-07-14"
+    },
+    {
+     "match": "Microsoft IIS httpd 7\\.0",
+     "product": "Microsoft IIS",
+     "release": "7.0 (Windows Server 2008)",
+     "eol_date": "2015-01-13",
+     "extended_eol_date": "2020-01-14"
+    },
+    {
+     "match": "Microsoft IIS httpd 7\\.5",
+     "product": "Microsoft IIS",
+     "release": "7.5 (Windows Server 2008 R2)",
+     "eol_date": "2015-01-13",
+     "extended_eol_date": "2020-01-14"
+    },
+    {
+     "match": "Microsoft IIS httpd 8\\.0",
+     "product": "Microsoft IIS",
+     "release": "8.0 (Windows Server 2012)",
+     "eol_date": "2018-10-09",
+     "extended_eol_date": "2023-10-10"
+    },
+    {
+     "match": "Microsoft IIS httpd 8\\.5",
+     "product": "Microsoft IIS",
+     "release": "8.5 (Windows Server 2012 R2)",
+     "eol_date": "2018-10-09",
+     "extended_eol_date": "2023-10-10"
+    },
+    {
+     "match": "Microsoft IIS httpd 10\\.0",
+     "product": "Microsoft IIS",
+     "release": "10.0 (Windows Server 2016 / 2019 / 2022 / 2025)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "note": "SUPPORTED - IIS 10.0 ships with Windows Server 2016 and later, all of which remain in support. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "microsoft-exchange-end-of-life",
+   "name": "Microsoft Exchange Server End Of Life Detection",
+   "severity": "HIGH",
+   "cvss_v2_score": 10.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:C/I:C/A:C",
+   "cvss_v3_score": 10.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+   "summary": "The remote host exposes a Microsoft Exchange SMTP service and its operating system is Windows Server 2012 R2. Microsoft's supported-platform matrix bounds which Exchange versions can be installed on that operating system: Exchange Server 2019 and Exchange Server Subscription Edition both require Windows Server 2019 or later, so the installed product can only be Exchange Server 2013 or Exchange Server 2016. Both of those reached end of support before the scan date (2023-04-11 and 2025-10-14 respectively), so the Exchange installation is unsupported whichever of the two it is.",
+   "detection_result_tpl": "The SMTP service on {ip}:{port}/tcp returned the banner '{version}', and auth-status.txt reports the operating system of {ip} ({hostname}) as Windows Server 2012 R2 build 9600. Exchange Server 2019 and Exchange Server SE require Windows Server 2019 or later, so the installed product is at most Exchange Server 2016, which left support on 2025-10-14. The Exchange installation is therefore end-of-life regardless of which of the two possible versions is present.",
+   "impact": "Exchange is among the most aggressively targeted products in enterprise estates: the ProxyLogon, ProxyShell and ProxyNotShell chains all produced unauthenticated remote code execution as SYSTEM, and Exchange servers hold privileged Active Directory rights by design, so compromise frequently escalates to full domain compromise. An unsupported Exchange receives no security updates, and Microsoft issues no out-of-band fixes for it even during active mass exploitation. For a bank the mailbox content itself is also a direct confidentiality exposure.",
+   "solution": "Migrate these mailboxes to Exchange Online or to Exchange Server Subscription Edition on Windows Server 2022 or 2025, and decommission the legacy servers rather than leaving them in place as relays. Because the operating system is also out of support, the server must be rebuilt rather than upgraded in place. Until the migration completes, remove any external publication of Outlook Web App, Outlook Anywhere and Exchange Web Services, place the servers behind a reverse proxy that enforces pre-authentication, and confirm the exact Exchange build and cumulative update level from the server itself so residual risk can be quantified.",
+   "solution_type": "VendorFix",
+   "affected": "Microsoft Exchange Server 2013 or Microsoft Exchange Server 2016 running on Windows Server 2012 R2.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "This finding is a deduction from two reliable observations rather than a direct version read: nmap's 'Microsoft Exchange smtpd' banner confirms the product but not its version, and netexec's build 9600 confirms the operating system. The supported-platform constraint closes the gap - Microsoft has never supported Exchange 2019 or Exchange SE on Windows Server 2012 R2 - and because both remaining candidates are already out of support, the conclusion holds without needing the exact version. The affected hosts are named CAS-01, CAS-02 and MBX-01, a client-access and mailbox role split that is itself characteristic of the Exchange 2013 architecture and suggests the older of the two candidates. Confirm the exact build with Get-ExchangeServer or from the registry before finalising the remediation plan, and note that this finding co-occurs by design with windows-os-end-of-life and microsoft-iis-end-of-life on the same three hosts. The CVSS 10.0 score follows the established scanner convention for end-of-life detections (the equivalent OpenVAS / Tenable 'End Of Life Detection' plugins are conventionally scored 10.0; the v3 vector used in this entry reaches 10.0 by setting Scope to Changed): it expresses the unbounded and permanent nature of the exposure rather than one specific exploitable defect measured on this host. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://learn.microsoft.com/en-us/lifecycle/products/exchange-server-2013",
+    "https://learn.microsoft.com/en-us/lifecycle/products/exchange-server-2016",
+    "https://learn.microsoft.com/en-us/exchange/plan-and-deploy/system-requirements",
+    "https://learn.microsoft.com/en-us/lifecycle/products/exchange-server-subscription-edition"
+   ],
+   "source_files": [
+    "service-cves.txt",
+    "auth-status.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) PARSE auth-status.txt: keep only lines containing the literal '[*]' (netexec SMB banner lines; the '[+]' and '[-]' lines are credential results and carry no OS string). Extract with r'^SMB\\s+(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\s+445\\s+(?P<netbios>\\S+)\\s+\\[\\*\\]\\s+(?P<os>.*?)\\s+\\(name:'. Deduplicate on ip - this yields 242 unique hosts for the first scope and 60 for the second scope. COMPOUND RULE: emit ONE finding per (ip, port) where record['version'] contains the literal 'Microsoft Exchange smtpd' AND the auth-status.txt OS string for that same ip matches r'Windows Server 2012 R2'. Both conditions are required: the SMTP banner alone carries no version, and the OS alone does not prove Exchange is installed. Bind {hostname} = the netexec netbios name, and set the eol_date to the matched row's value (2025-10-14, the LATEST possible end-of-support date among the candidate versions - a deliberately conservative upper bound). Expected result: the first scope = 3 hosts / 6 ports (198.51.100.10 ports 25 and 587; 198.51.100.10 ports 25 and 587; 198.51.100.10 ports 25 and 465). the second scope = none - the 'Microsoft Exchange 2010 log copier' fingerprint on 198.51.100.10 MUST NOT be routed here; it is handled, with a false-positive caveat, by vendor-product-lifecycle-unconfirmed.",
+   "eol_table": [
+    {
+     "match": "Microsoft Exchange smtpd",
+     "product": "Microsoft Exchange Server",
+     "release": "2013 or 2016 (exact version not disclosed; bounded by the Windows Server 2012 R2 platform constraint)",
+     "eol_date": "2025-10-14",
+     "extended_eol_date": null,
+     "note": "Conservative upper bound. Exchange Server 2013 left support on 2023-04-11 and Exchange Server 2016 on 2025-10-14. Exchange Server 2019 and Exchange Server Subscription Edition cannot be installed on Windows Server 2012 R2, so one of these two is necessarily present and both are out of support as of the 2026-09-23 scan date. The date stated is the later of the two, so the finding is true regardless of which version is installed."
+    },
+    {
+     "match": "Microsoft Exchange 2010 log copier",
+     "product": "Microsoft Exchange Server (fingerprint only)",
+     "release": "not established",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "note": "SUPPRESSION ROW - dates are deliberately null so this row can never emit. nmap's 'msexchange-logcopier' signature is a port-behaviour match, not a version read, and on the second scope host 198.51.100.10 it is a probable false positive. That host is handled, with the full caveat, by vendor-product-lifecycle-unconfirmed. For reference only, and NOT to be used as an emit date: Exchange Server 2010 left support on 2020-10-13."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "apache-tomcat-legacy-line-end-of-life",
+   "name": "Apache Tomcat Legacy Release Line Detection (Apache-Coyote/1.1)",
+   "severity": "MEDIUM",
+   "cvss_v2_score": 6.4,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:P/I:P/A:N",
+   "cvss_v3_score": 6.5,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+   "summary": "The remote host serves HTTP with the legacy 'Apache-Coyote/1.1' Server header. Apache Tomcat emitted that header by default only up to and including the 8.0.x line; from Tomcat 8.5 onwards the default Server header was changed and is normally absent. The banner therefore bounds the installed version at Tomcat 8.0.x or older, and every Tomcat line up to 8.0.x is end-of-life - the most recent of them, 8.0.x, was retired on 2018-06-30.",
+   "detection_result_tpl": "The HTTP service on {ip}:{port}/tcp returned the server banner '{version}'. The Apache-Coyote/1.1 Server header is emitted by default only by Apache Tomcat 8.0.x and earlier; the newest release line consistent with this banner (8.0.x) reached end of life on 2018-06-30.",
+   "impact": "An end-of-life Tomcat receives no fixes for defects in the servlet container itself, which historically have included request-smuggling and AJP-based file-disclosure and remote-code-execution issues (for example the Ghostcat class affecting the AJP connector). Where the Manager or Host Manager applications are deployed and reachable, an authenticated attacker can deploy an arbitrary WAR and obtain code execution as the Tomcat service account.",
+   "solution": "Upgrade to a currently maintained Apache Tomcat release line (10.1.x or 11.0.x), or to 9.0.x if the application cannot yet move to the Jakarta EE namespace - 9.0.x is still receiving releases and is already present elsewhere in this estate. Confirm the exact running version from the server (the version is printed by version.sh, or read CATALINA_HOME/RELEASE-NOTES) before planning the upgrade. Separately, suppress the Server header by setting server=\"\" on the Connector element, undeploy the Manager and Host Manager applications if unused, and disable or bind the AJP connector to localhost.",
+   "solution_type": "VendorFix",
+   "affected": "Apache Tomcat 8.0.x or earlier (exact version not disclosed by the banner).",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "This entry is scored MEDIUM rather than HIGH because the banner establishes an upper bound on the version rather than the version itself: the finding is that the installed release cannot be newer than 8.0.x, and that every line at or below that bound is out of support. The end-of-life dates for the candidate lines are 2018-06-30 for 8.0.x, 2021-03-31 for 7.0.x, 2016-12-31 for 6.0.x and 2012-09-30 for 5.5.x. A deliberately conservative approach is taken elsewhere in this family: the 17 the first scope ports, spread over 11 hosts, whose banner is 'Apache Tomcat (language: en)' disclose no version at all and produce no finding, and the Tomcat 9.0.113 and 9.0.91 instances are treated as supported, since the 9.0.x line was still issuing releases at the time of this assessment (9.0.113 is itself evidence of that). Confirm the running version on 198.51.100.10 before remediation. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://tomcat.apache.org/tomcat-80-eol.html",
+    "https://endoflife.date/tomcat",
+    "https://tomcat.apache.org/whichversion.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] starts with 'http' or 'ssl/http'. EMIT: for each record, walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. Compute the row's EFFECTIVE end-of-support date as effective = row['extended_eol_date'] if row['extended_eol_date'] is not null else row['eol_date']. Emit ONE finding per (ip, port) if and only if effective is not null AND effective < '2026-09-23' (the scan date). THIS TWO-FIELD RULE IS MANDATORY AND MUST NOT BE SIMPLIFIED TO A TEST ON eol_date ALONE: in this schema 'eol_date' is the END OF MAINSTREAM SUPPORT and 'extended_eol_date' is the END OF EXTENDED SUPPORT, and a product is only unsupported once the LATTER has passed. Testing eol_date alone produces mass false positives - it would, for example, report every SQL Server 2019 instance (mainstream ended 2025-02-28, extended runs to 2030-01-08) and every Windows Server 2016 and 2019 host as end-of-life. NOTE for rendering: the two-phase split applies to vendors that operate one (Microsoft, Oracle). For single-phase projects (Apache httpd, Apache Tomcat, PostgreSQL, CPython, nginx) extended_eol_date is null and eol_date IS the one and only end-of-life date - render it as 'reached end of life on <date>', never as 'mainstream support ended'. Never emit for a row whose effective date is null or in the future; those rows exist only so the lookup is complete and so supported releases are positively identified and suppressed. The banner is corroborated by the following '|_http-server-header: Apache-Coyote/1.1' line (4 occurrences in the first scope, matching the 4 ports below). Expected result: the first scope = 1 host / 4 ports (198.51.100.10 APP-02 on 8080, 8085, 8086, 8090). the second scope = none. MUST NOT match: 'Apache Tomcat 9.0.113' (the first scope, 198.51.100.10) and 'Apache Tomcat 9.0.91' (the second scope, 198.51.100.10) - the 9.0.x line was still receiving releases at the scan date; and 'Apache Tomcat (language: en)' (17 ports over 11 the first scope hosts) - no version is disclosed, so no lifecycle judgement is possible.",
+   "eol_table": [
+    {
+     "match": "Apache Tomcat/Coyote JSP engine 1\\.1",
+     "product": "Apache Tomcat",
+     "release": "8.0.x or earlier (bounded by the default Apache-Coyote/1.1 Server header, which Tomcat 8.5+ no longer emits)",
+     "eol_date": "2018-06-30",
+     "extended_eol_date": null,
+     "note": "Upper bound. Candidate lines and their end-of-life dates: 8.0.x 2018-06-30, 7.0.x 2021-03-31, 6.0.x 2016-12-31, 5.5.x 2012-09-30. The date stated is the latest of these, so the finding holds whichever line is installed."
+    },
+    {
+     "match": "Apache Tomcat 8\\.5\\.",
+     "product": "Apache Tomcat",
+     "release": "8.5.x",
+     "eol_date": "2024-03-31",
+     "extended_eol_date": null
+    },
+    {
+     "match": "Apache Tomcat 9\\.0\\.",
+     "product": "Apache Tomcat",
+     "release": "9.0.x",
+     "eol_date": "2027-03-31",
+     "extended_eol_date": null,
+     "note": "SUPPORTED at the scan date. The 9.0.x line was still issuing releases (9.0.113 is observed in this estate) and its announced end-of-life date, 2027-03-31, falls after the 2026-09-23 scan date, so the standard emit rule suppresses it. Re-check this date before reusing this table for a later scan."
+    },
+    {
+     "match": "Apache Tomcat \\(language",
+     "product": "Apache Tomcat",
+     "release": "version not disclosed",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "note": "NOT ASSESSABLE - no version in the banner. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "openssh-release-lifecycle-unconfirmed",
+   "name": "OpenSSH Outdated Release - Support Status Requires Vendor Confirmation",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "summary": "The remote SSH service advertises an OpenSSH release that is several years behind the current upstream version. The OpenSSH project does not publish end-of-life dates: it maintains only the latest release, and every prior release is unmaintained upstream from the moment its successor ships. In practice these versions are almost always distribution packages whose vendor backports security fixes without changing the advertised version number, so the banner alone cannot establish whether the service is patched. No end-of-life assertion is made here; the support status requires vendor confirmation.",
+   "detection_result_tpl": "The SSH service on {ip}:{port}/tcp advertised '{version}'. {detail} Because OpenSSH publishes no end-of-life dates and distribution vendors backport fixes without changing the advertised version, the support and patch status of this service cannot be determined remotely and requires confirmation against the operating-system vendor's package records.",
+   "impact": "If the operating system underneath is itself out of support, no backported fixes are being produced and the service is exposed to every OpenSSH defect disclosed since its release - historically including pre-authentication remote code execution. If the platform is supported, the risk may be substantially lower than the banner suggests. Independently of patch level, the version banner itself gives an attacker a precise starting point for target selection.",
+   "solution": "For each host, confirm the operating-system distribution and its support status, then confirm from the vendor package version (for example 'rpm -q openssh-server' or 'dpkg -l openssh-server') that current security backports are installed. Upgrade any host whose platform is out of support. Where the advertised version is genuinely the upstream version in use, upgrade to a current OpenSSH release. Restrict SSH exposure to administrative networks and enforce key-based authentication.",
+   "solution_type": "Mitigation",
+   "affected": "OpenSSH 5.3, 7.4, 7.5, 8.0, 8.1 and 8.2 as advertised in the SSH version banner.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "The upstream release dates give a sense of the gap: OpenSSH 5.3 was released in October 2009, 7.4 in December 2016, 7.5 in March 2017, 8.0 in April 2019, 8.1 in October 2019 and 8.2 in February 2020. Several of these correspond to well-known distribution defaults - 5.3 to Red Hat Enterprise Linux 6, 7.4 to RHEL 7 and 8.0 to RHEL 8 - which means the real question is the platform lifecycle rather than the OpenSSH version. RHEL 6 and RHEL 7 are both past their maintenance windows, so the 5.3 and 7.4 hosts are the ones to confirm first. In scope 1 the twelve OpenSSH 7.5 hosts include 198.51.100.10-198.51.100.10, which the nmap Service Info lines identify as IBM AIX systems; those are covered separately by aix-release-lifecycle-unconfirmed. This entry is deliberately scored LOW and asserts no end-of-life date, in line with the requirement that a date be stated only where it is certain. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://www.openssh.com/releasenotes.html",
+    "https://www.openssh.com/security.html",
+    "https://access.redhat.com/support/policy/updates/errata"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] == 'ssh'. Walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. OVERRIDE OF THE STANDARD EMIT RULE: this is the 'requires confirmation' variant, so emit ONE finding per (ip, port) when the matched row has BOTH eol_date == null AND extended_eol_date == null, AND row['status'] == 'unconfirmed'. Never emit for a row whose status is 'supported'. Bind {detail} = row['note']. The rendered text must say 'support status requires vendor confirmation' and must NOT assert that the software is end-of-life. Expected result: the first scope = 50 hosts / 51 ports (2 on 5.3, 12 on 7.4 [13 ports - 198.51.100.10 runs it on both 22 and 222], 12 on 7.5, 12 on 8.0, 12 on 8.1); the second scope = 6 hosts / 6 ports (3 on 8.0, 3 on 8.2). MUST NOT emit for: 'OpenSSH 8.7' (1 the second scope host), 'OpenSSH 9.6p1 Ubuntu' (1 the first scope, 2 the second scope), 'OpenSSH for_Windows_9.2' (2 the first scope), 'Bitvise WinSSHD 9.42' (2 the first scope), or the bare '(protocol 2.0)' banner with no product (2 the first scope) - these are recent or carry no assessable version.",
+   "eol_table": [
+    {
+     "match": "OpenSSH 4\\.",
+     "product": "OpenSSH",
+     "release": "4.x",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "OpenSSH 4.x dates from 2005-2007 and is unmaintained upstream."
+    },
+    {
+     "match": "OpenSSH 5\\.3",
+     "product": "OpenSSH",
+     "release": "5.3 (upstream release 2009-10-01)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Upstream release October 2009; unmaintained upstream. This is the OpenSSH version shipped with Red Hat Enterprise Linux 6, whose maintenance window has closed, so confirm the platform first."
+    },
+    {
+     "match": "OpenSSH 6\\.",
+     "product": "OpenSSH",
+     "release": "6.x",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Upstream releases 2012-2014; unmaintained upstream."
+    },
+    {
+     "match": "OpenSSH 7\\.4",
+     "product": "OpenSSH",
+     "release": "7.4 (upstream release 2016-12-19)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Upstream release December 2016; unmaintained upstream. This is the OpenSSH version shipped with Red Hat Enterprise Linux 7 / CentOS 7, whose maintenance window has closed, so confirm the platform first."
+    },
+    {
+     "match": "OpenSSH 7\\.5",
+     "product": "OpenSSH",
+     "release": "7.5 (upstream release 2017-03-20)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Upstream release March 2017; unmaintained upstream. In this estate several 7.5 hosts are IBM AIX systems, where the OpenSSH level is set by the AIX Expansion Pack rather than by a Linux distribution."
+    },
+    {
+     "match": "OpenSSH 8\\.0",
+     "product": "OpenSSH",
+     "release": "8.0 (upstream release 2019-04-17)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Upstream release April 2019; unmaintained upstream. This is the OpenSSH version shipped with Red Hat Enterprise Linux 8, which remains in maintenance support and does backport fixes - confirm the package level rather than assuming the service is unpatched."
+    },
+    {
+     "match": "OpenSSH 8\\.1",
+     "product": "OpenSSH",
+     "release": "8.1 (upstream release 2019-10-09)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Upstream release October 2019; unmaintained upstream."
+    },
+    {
+     "match": "OpenSSH 8\\.2",
+     "product": "OpenSSH",
+     "release": "8.2 (upstream release 2020-02-14)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Upstream release February 2020; unmaintained upstream. This is the OpenSSH version shipped with Ubuntu 20.04 LTS, whose standard support ended 2025-05-31 - confirm whether an Ubuntu Pro / ESM subscription is in place."
+    },
+    {
+     "match": "OpenSSH 8\\.7",
+     "product": "OpenSSH",
+     "release": "8.7 (upstream release 2021-08-20)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "supported",
+     "note": "Shipped with Red Hat Enterprise Linux 9, which is in full support and backports security fixes. Do not emit."
+    },
+    {
+     "match": "OpenSSH 9\\.",
+     "product": "OpenSSH",
+     "release": "9.x",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "supported",
+     "note": "Recent release line; includes the OpenSSH 9.6p1 Ubuntu builds and OpenSSH for_Windows_9.2 seen here. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "nginx-release-lifecycle-unconfirmed",
+   "name": "nginx Discontinued Release Branch - Support Status Requires Vendor Confirmation",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "summary": "The remote web server advertises nginx 1.11.8, a release from a mainline branch that was superseded years ago. nginx does not publish end-of-life dates for individual branches; the project maintains the current mainline and current stable branches only, and a superseded mainline branch simply stops receiving updates without a formal announcement. No end-of-life date is therefore asserted here - the finding is that the branch is discontinued and its patch status requires confirmation.",
+   "detection_result_tpl": "The HTTP service on {ip}:{port}/tcp returned the server banner '{version}'. {detail} nginx publishes no per-branch end-of-life dates, so the support status of this installation requires vendor confirmation.",
+   "impact": "A discontinued nginx branch does not receive the project's security patches, so defects disclosed since the branch was superseded - including the resolver and HTTP/2 memory-disclosure issues addressed in later releases - are likely to be unfixed. Where nginx is acting as a reverse proxy, request-smuggling and header -parsing defects additionally put the applications behind it at risk, not just nginx itself.",
+   "solution": "Upgrade to a current nginx stable or mainline release. If nginx is bundled inside a vendor appliance or container image, the correct remediation is to update the appliance firmware or rebuild the container from a current base image rather than replacing the binary in place. Suppress the version in the banner with 'server_tokens off;' so the exact release is no longer disclosed.",
+   "solution_type": "VendorFix",
+   "affected": "nginx 1.11.8.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "nginx 1.11.8 was released in January 2017 and the 1.11 mainline branch closed shortly afterwards when 1.13 opened, so this installation is roughly nine years behind. The great majority of nginx instances in this estate - 7 hosts in scope 1 and 10 in scope 2 - return a bare 'nginx' banner with no version because server_tokens is disabled, which is the correct configuration and which also means those hosts cannot be assessed for lifecycle at all and produce no finding. This entry is scored LOW and asserts no date, in line with the requirement to state only dates that are certain. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://nginx.org/en/download.html",
+    "https://nginx.org/en/security_advisories.html",
+    "https://endoflife.date/nginx"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] starts with 'http' or 'ssl/http'. Walk eol_table in order and take the FIRST row whose re.search(row['match'], record['version']) is truthy. OVERRIDE OF THE STANDARD EMIT RULE: emit ONE finding per (ip, port) when the matched row has eol_date == null AND row['status'] == 'unconfirmed'; never emit for status 'not_assessable'. Bind {detail} = row['note']. The rendered text must say 'support status requires vendor confirmation' and must NOT assert end-of-life. Corroborated by the '|_http-server-header: nginx/1.11.8' line in the first scope. Expected result: the first scope = 1 host / 1 port (198.51.100.10 HOST-15, 800/tcp). the second scope = none. MUST NOT emit for the bare 'nginx' or 'nginx (reverse proxy)' banners (9 ports over 7 the first scope hosts; 33 ports over 10 the second scope hosts) - no version is disclosed.",
+   "eol_table": [
+    {
+     "match": "nginx 1\\.1[0-2]\\.",
+     "product": "nginx",
+     "release": "1.10 - 1.12 (observed: 1.11.8, a mainline release)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "nginx 1.11.8 was released 2017-01-24. 1.11 was a mainline branch and was superseded during 2017; nginx maintains only the current mainline and stable branches and publishes no end-of-life date for a superseded mainline branch. The neighbouring stable branches do have recorded end dates (1.10 on 2017-04-12 and 1.12 on 2018-04-17), all of which precede this assessment, but only 1.11.8 is present in this estate."
+    },
+    {
+     "match": "nginx 1\\.(1[3-9]|2[0-3])\\.",
+     "product": "nginx",
+     "release": "1.13 - 1.23 branch",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Superseded mainline/stable branch; no further updates from the project."
+    },
+    {
+     "match": "nginx( \\(reverse proxy\\))?$",
+     "product": "nginx",
+     "release": "version not disclosed (server_tokens off)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "not_assessable",
+     "note": "NOT ASSESSABLE - the version is suppressed, which is the recommended configuration. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "samba-release-lifecycle-unconfirmed",
+   "name": "Samba Version Not Disclosed - Support Status Requires Vendor Confirmation",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "summary": "The remote host provides SMB file services via Samba rather than Windows. nmap resolves the version only to a coarse fingerprint range ('Samba smbd 4' or 'Samba smbd 3.X - 4.X') because Samba can be configured not to advertise its release, and netexec likewise reports only 'Unix - Samba'. The Samba project supports a release branch for roughly two years and the ranges reported here span both supported and long-unsupported branches, so no end-of-life determination can be made remotely and the support status requires vendor confirmation.",
+   "detection_result_tpl": "The SMB service on {ip}:{port}/tcp was fingerprinted as '{version}'. {detail} The exact Samba release is not disclosed, so the support status of this host requires confirmation on the system itself.",
+   "impact": "If the installed release is on an unsupported branch, defects disclosed since that branch closed remain unpatched - Samba's history includes unauthenticated remote code execution in smbd and Active Directory domain controller privilege-escalation issues. Samba hosts in a Windows domain are frequently overlooked by Windows-centric patch management, which makes an unconfirmed release level a genuine coverage gap rather than a purely theoretical one.",
+   "solution": "Determine the exact release on each host with 'smbd --version' or the operating-system package manager, and compare it against the Samba project's current supported release list. Upgrade any host on a closed branch to a supported Samba release, or to the vendor-supported package for the platform. Record the outcome so these hosts are covered by routine patch management alongside the Windows estate.",
+   "solution_type": "Mitigation",
+   "affected": "Samba (exact release not disclosed; fingerprinted as 'Samba smbd 4' and 'Samba smbd 3.X - 4.X').",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "The 'Samba smbd 3.X - 4.X' fingerprint is especially wide: Samba 3.x branches have been out of support since 2015, while 4.x spans releases from 2012 to the present, so the range covers both clearly unsupported and clearly supported software and cannot be resolved either way from the network. These hosts are all in scope 2, where no SMB authentication succeeded, so no authenticated check was available to resolve the ambiguity - the gap is a direct consequence of the scope 2 credential failure rather than a limitation of the technique. This entry asserts no end-of-life date, in line with the requirement to state only dates that are certain. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://www.samba.org/samba/history/",
+    "https://wiki.samba.org/index.php/Samba_Release_Planning",
+    "https://www.samba.org/samba/security/"
+   ],
+   "source_files": [
+    "service-cves.txt",
+    "auth-status.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where re.search(r'Samba smbd', record['version']). Walk eol_table in order and take the FIRST matching row. OVERRIDE OF THE STANDARD EMIT RULE: emit ONE finding per ip (not per port - these hosts expose Samba on both 139/tcp and 445/tcp and a single finding per host is correct) when the matched row has eol_date == null AND row['status'] == 'unconfirmed'. Report it against the lowest matching port for that ip. Bind {detail} = row['note']. The rendered text must say 'support status requires vendor confirmation' and must NOT assert end-of-life. Corroboration (optional): auth-status.txt reports the OS string 'Unix - Samba' for 7 the second scope ips; those ips are the same population. Expected result: the second scope = 7 hosts (6 matching 'Samba smbd 4' - 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10 and 198.51.100.10 - plus 198.51.100.10 matching 'Samba smbd 3.X - 4.X'). Each is reported against 139/tcp, the lowest matching port on the host.. the first scope = none; no Samba service appears in scope 1.",
+   "eol_table": [
+    {
+     "match": "Samba smbd 3\\.X - 4\\.X",
+     "product": "Samba",
+     "release": "fingerprint range spanning 3.x and 4.x",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "The fingerprint spans Samba 3.x (all branches out of support since 2015) and Samba 4.x (releases from 2012 to the present, some supported). The range covers both supported and unsupported software and cannot be resolved from the network."
+    },
+    {
+     "match": "Samba smbd 4",
+     "product": "Samba",
+     "release": "4.x (minor version not disclosed)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Samba supports each release branch for approximately two years. The 4.x line spans releases from 2012 to the present, so the branch may be current or long closed; determine the exact version on the host."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "aix-release-lifecycle-unconfirmed",
+   "name": "IBM AIX Version Not Disclosed - Support Status Requires Vendor Confirmation",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "summary": "nmap identifies the remote host as IBM AIX from its service fingerprints (the AIX telnet, rsh/kshell and rexec daemons and the AIX ftpd), and records 'CPE: cpe:/o:ibm:aix' in the Service Info line, but none of those services discloses an AIX version, technology level or service pack. IBM's AIX support lifecycle is defined per release and per technology level, so without that detail no end-of-life determination is possible and the support status requires vendor confirmation.",
+   "detection_result_tpl": "Host {ip} ({hostname}) was identified as IBM AIX from its service fingerprints ({detail}). No AIX version, technology level or service pack is disclosed by any listening service, so the operating system's support status cannot be determined remotely and requires confirmation against IBM's AIX support lifecycle.",
+   "impact": "AIX end-of-service-pack dates arrive on a rolling technology-level schedule, and an AIX release past its end of service receives no further security fixes from IBM. These hosts carry the bank's core banking workload, so an unconfirmed support status on them is a material assurance gap: if the release is out of service, every defect disclosed since is unpatched on the systems that matter most.",
+   "solution": "Record the exact release on each host with 'oslevel -s' and compare it against the IBM AIX support lifecycle table, then confirm the status of the organisation's IBM support contract for these systems. Where a release or technology level is out of service, plan an upgrade to a supported AIX level. Independently of the lifecycle question, disable the cleartext administrative services these hosts expose (telnet on 23/tcp and rlogin on 513/tcp on all ten hosts, kerberised rsh/kshell on 544/tcp on seven of them, and rexec on 512/tcp on the remaining three) and require SSH instead.",
+   "solution_type": "Mitigation",
+   "affected": "IBM AIX (release, technology level and service pack not disclosed).",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "The ten AIX hosts in scope 1 report eight distinct names in their nmap Service Info lines - APP-05, APP-06, DB-02, DB-02-Test, DB-03, DB-06, APP-19 and DB-04 - with DB-02 reported by three separate addresses (198.51.100.10, 198.51.100.10 and 198.51.100.10). The services they answer on identify them as the core banking application and database tier. They are reachable over SMB-less protocols only, so the authenticated SMB collection used across the Windows estate gave no coverage of them at all, and windows-cves.csv is empty in both scopes - these systems are therefore the least-evidenced hosts in the assessment despite being among the most important. Obtaining 'oslevel -s' output for each should be treated as a follow-up action rather than an optional detail. Note that the OpenSSH 7.5 instances on several of these hosts are reported separately under openssh-release-lifecycle-unconfirmed. This entry asserts no end-of-life date. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://www.ibm.com/support/pages/aix-support-lifecycle-information",
+    "https://esupport.ibm.com/customercare/flrt/home"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt as in the shared preamble, additionally capturing 'Service Info:' lines, which appear at the end of a host block and may carry 'Host: <name>' and 'CPE: cpe:/o:ibm:aix'. SELECT hosts where the host block's Service Info line contains 'cpe:/o:ibm:aix', OR where any record's version field matches r'AIX telnetd|AIX \\(kerberized\\?\\) rshd|AIX rexecd'. Do NOT rely on 'HP-UX or AIX ftpd 4.2' alone - that fingerprint is ambiguous between two operating systems, and '4.2' is a protocol-level fingerprint, not an AIX version. EMIT one finding per ip, reported against the lowest AIX-attributable open port on that host. Bind {hostname} from the 'Service Info: Host:' value or the nmap scan report hostname, and {detail} = a comma-separated list of the matching service banners observed on that host. eol_date is null for this entry by construction: the rendered text must say 'support status requires vendor confirmation' and must NOT assert end-of-life. Expected result: the first scope = 10 hosts (including 198.51.100.10 DB-03, 198.51.100.10, 198.51.100.10, 198.51.100.10). Verified against the data: the CPE-line branch and the daemon-banner branch each select the same 10 hosts, so the union is 10 either way and the expectation holds whichever branch the generator implements. the second scope = none.",
+   "eol_table": [
+    {
+     "match": "AIX telnetd|AIX \\(kerberized\\?\\) rshd|AIX rexecd",
+     "product": "IBM AIX",
+     "release": "version / technology level not disclosed",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "IBM defines AIX end-of-service-pack dates per release and technology level. No listening service discloses oslevel, so the support status cannot be determined remotely. For reference, AIX 7.1 (through 7.1 TL5) reached end of service on 2023-04-30 and the AIX 7.2 technology levels up to 7.2.4 ended service on 2022-11-30, while 7.2.5 has no published end-of-service date and 7.3 remains supported. Which release applies here is unknown and must be established on the host with oslevel -s, then checked against IBM's AIX support lifecycle page."
+    },
+    {
+     "match": "HP-UX or AIX ftpd 4\\.2",
+     "product": "IBM AIX or HP-UX",
+     "release": "ambiguous fingerprint",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "not_assessable",
+     "note": "NOT ASSESSABLE on its own - this fingerprint does not distinguish AIX from HP-UX, and '4.2' is a protocol fingerprint rather than an operating-system version. Use only as corroboration for a host already identified as AIX by another signal."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "oracle-weblogic-12c-lifecycle-unconfirmed",
+   "name": "Oracle WebLogic Server 12.2.1.x - Support Status Requires Vendor Confirmation",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "summary": "The remote host runs Oracle WebLogic Server 12.2.1.3 or 12.2.1.4. These releases sit at the boundary of Oracle's Fusion Middleware Lifetime Support Policy: Premier Support for the 12.2.1.x line has been phased out on a per-patch-set schedule that Oracle has revised more than once, and whether a given installation still receives Critical Patch Updates depends on the patch set, the date, and the customer's support contract. No end-of-life date is asserted here - the support status requires confirmation against Oracle's current Lifetime Support Policy document and the bank's own support agreement.",
+   "detection_result_tpl": "The service on {ip}:{port}/tcp identified itself as '{version}'. {detail} Confirm the current support status of this patch set against Oracle's Lifetime Support Policy for Oracle Fusion Middleware and against the organisation's Oracle support contract.",
+   "impact": "If the patch set is outside its error-correction window, no Oracle Critical Patch Update applies to it and WebLogic's heavily weaponised T3 and IIOP deserialisation and console remote-code-execution families remain unpatched. The banners here confirm that T3 is enabled, which is the primary vector for that class, so the consequence of the support status turning out to be lapsed is severe even though the status itself is unconfirmed.",
+   "solution": "Confirm the support status of each patch set with Oracle Support and verify that the latest applicable Critical Patch Update has been applied (check the installed patches with OPatch lsinventory). Plan migration to WebLogic Server 14.1.1.0 or 14.1.2.0, both inside their support windows. Of the two, only 14.1.1.0 is already deployed in this estate (five scope-1 hosts); 14.1.2.0 does not appear in either scope. Independently of the lifecycle question, restrict T3 and T3S with a WebLogic connection filter and at the network boundary, and limit access to the administration console to an administrative network.",
+   "solution_type": "Mitigation",
+   "affected": "Oracle WebLogic Server 12.2.1.3.0 and 12.2.1.4.0.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "This entry is deliberately separated from oracle-weblogic-end-of-life, which covers only 198.51.100.10, where the Extended Support end date of 2021-12-31 is unambiguous. For the 12.2.1.x patch sets the dates have been revised by Oracle and differ between 12.2.1.3 and 12.2.1.4, so asserting a specific date would exceed what can be defended from public information - hence a LOW severity and a null date rather than a HIGH end-of-life claim. The practical priority is nonetheless meaningful: 13 of the 20 affected ports are in scope 2, where no authenticated collection succeeded, and two of those scope 2 hosts, APP-17 (198.51.100.10) and APP-18 (198.51.100.10), return a WebLogic version string from the service itself. Verifying the OPatch inventory on these hosts is a low-effort action that resolves the question definitively. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://www.oracle.com/us/support/library/lifetime-support-middleware-069163.pdf",
+    "https://www.oracle.com/security-alerts/",
+    "https://support.oracle.com/knowledge/Middleware/1664916_1.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records whose version matches r'WebLogic'. Walk eol_table in order and take the FIRST matching row. OVERRIDE OF THE STANDARD EMIT RULE: emit ONE finding per (ip, port) when the matched row has eol_date == null AND row['status'] == 'unconfirmed'; never emit for status 'supported' or 'eol_elsewhere'. Bind {detail} = row['note']. The rendered text must say 'support status requires vendor confirmation' and must NOT assert end-of-life. Expected result: the first scope = 3 hosts / 7 ports (198.51.100.10 and 198.51.100.10 on 12.2.1.3, 5 ports total; 198.51.100.10 on 12.2.1.4, 2 ports); the second scope = 4 hosts / 13 ports (198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10 on 12.2.1.4). MUST NOT emit for 198.51.100.10 (handled as a HIGH finding by oracle-weblogic-end-of-life) or for 14.1.1.0 (supported).",
+   "eol_table": [
+    {
+     "match": "WebLogic (?:Server )?10\\.3\\.6\\.0",
+     "product": "Oracle WebLogic Server",
+     "release": "11gR1 (198.51.100.10)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "eol_elsewhere",
+     "note": "SUPPRESSION ROW - dates are deliberately null so this row can never emit from this entry. 198.51.100.10 is confirmed end-of-life (Extended Support ended 2021-12-31) and is reported as HIGH by oracle-weblogic-end-of-life; it is listed here only so that the first-match walk consumes it before the 12.2.1.x rows."
+    },
+    {
+     "match": "WebLogic .*12\\.2\\.1\\.3",
+     "product": "Oracle WebLogic Server",
+     "release": "12.2.1.3.0",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Oracle has phased out Premier Support for the 12.2.1.3 patch set, but the applicable date has been revised and depends on the support contract. Confirm against Oracle's current Lifetime Support Policy for Fusion Middleware; do not assert a date from the banner alone."
+    },
+    {
+     "match": "WebLogic .*12\\.2\\.1\\.4",
+     "product": "Oracle WebLogic Server",
+     "release": "12.2.1.4.0",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "12.2.1.4 is the terminal patch set of the 12.2.1 line and has a later error-correction date than 12.2.1.3, but the exact date has been revised by Oracle. Confirm against Oracle's current Lifetime Support Policy for Fusion Middleware."
+    },
+    {
+     "match": "WebLogic .*14\\.1\\.[12]\\.",
+     "product": "Oracle WebLogic Server",
+     "release": "14.1.1.0 / 14.1.2.0",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "supported",
+     "note": "SUPPORTED at the scan date. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "java-middleware-lifecycle-unconfirmed",
+   "name": "Unmaintained Java Application Server Release - Support Status Requires Vendor Confirmation",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "summary": "The remote host runs a Java application server or servlet container whose advertised release is several years old and belongs to a line that the upstream project no longer develops. These are community projects that publish no formal end-of-life calendar in the way that Microsoft or Oracle do - they simply stop producing releases for a line - and in some cases a commercial vendor maintains a supported derivative of the same code base. No end-of-life date is asserted; the support status requires confirmation with whichever vendor or project supplies the build in use.",
+   "detection_result_tpl": "The HTTP service on {ip}:{port}/tcp returned the server banner '{version}'. {detail} No formal end-of-life date is published for this release line, so the support status requires vendor confirmation.",
+   "impact": "Java application servers concentrate risk because they expose management consoles, deployment interfaces and Java deserialisation endpoints to the network. If the release line is genuinely unmaintained, defects disclosed since the last release - including deserialisation and administrative-console authentication-bypass issues - are unpatched, and a successful exploit yields code execution as the application server's service account, typically with access to the database credentials held in its configuration.",
+   "solution": "Identify, for each host, whether the build is the community release or a commercially supported derivative (for example Red Hat JBoss EAP in place of WildFly, or Eclipse GlassFish in place of Oracle GlassFish), and confirm the support status with that supplier. Migrate any genuinely unmaintained instance to a currently maintained release. Independently of the lifecycle question, suppress the version in the Server header, restrict the administration and deployment consoles to an administrative network, and ensure the application server does not run as a privileged account.",
+   "solution_type": "Mitigation",
+   "affected": "Oracle GlassFish Server Open Source Edition 4.1, WildFly 10, and Eclipse Jetty 9.4.27.v20200227.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "The release dates indicate the size of the gap: GlassFish 4.1 dates from 2014, WildFly 10 from 2016 and Jetty 9.4.27 from February 2020. GlassFish is the most clear-cut of the three - Oracle transferred the project to the Eclipse Foundation, and the 4.1 open-source build was never part of a commercial Oracle support offering, so there is no supported path for that exact build. WildFly is more nuanced because Red Hat maintains a related line (JBoss EAP) on its own schedule, which is precisely why no date is asserted for it. Jetty is a partial exception within this entry and is arguably understated at LOW: endoflife.date records an end-of-life date of 2025-08-14 for the 9.4 line, which precedes this assessment. That is a community-maintained record rather than an Eclipse Foundation announcement, so it is reported here as a prompt to verify rather than as an assertion; if the date is confirmed against the Jetty project, the 198.51.100.10 instance should be re-rated as a confirmed end-of-life finding rather than an unconfirmed one. Note that the three WildFly 10 hosts (198.51.100.10, 198.51.100.10, 198.51.100.10) are the same hosts that run GlassFish 4.1, so those machines carry two unmaintained Java middleware stacks each and should be prioritised within this entry. The separate 'WildFly Application Server 15.0.0 - 29.0.1' fingerprint on 2 other hosts spans both unmaintained and recent releases and is therefore not assessable. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://github.com/eclipse-ee4j/glassfish/releases",
+    "https://www.wildfly.org/downloads/",
+    "https://github.com/jetty/jetty.project/security/policy",
+    "https://endoflife.date/jetty"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) SELECT records where record['service'] starts with 'http', 'ssl/http' or equals 'unknown'. Walk eol_table in order and take the FIRST matching row. OVERRIDE OF THE STANDARD EMIT RULE: emit ONE finding per (ip, port) when the matched row has BOTH eol_date == null AND extended_eol_date == null, AND row['status'] == 'unconfirmed'; never emit for status 'not_assessable'. Bind {detail} = row['note']. The rendered text must say 'support status requires vendor confirmation' and must NOT assert end-of-life. Corroborated by the '|_http-server-header:' lines 'GlassFish Server Open Source Edition  4.1', 'WildFly/10' and 'Jetty(9.4.27.v20200227)' in the first scope. Expected result: the first scope = 5 distinct hosts / 11 ports (GlassFish 4.1: 4 hosts / 5 ports - 198.51.100.10, 198.51.100.10, 198.51.100.10, 198.51.100.10; WildFly/10: 3 hosts / 3 ports - 198.51.100.10, 198.51.100.10, 198.51.100.10; Jetty 9.4.27: 1 host / 3 ports - 198.51.100.10). Count distinct (ip, port) pairs, since the GlassFish and WildFly hosts overlap but their ports do not. the second scope = none. MUST NOT emit for 'WildFly Application Server 15.0.0 - 29.0.1' (2 the first scope hosts) - the fingerprint range spans supported and unsupported releases.",
+   "eol_table": [
+    {
+     "match": "GlassFish( Server)?.*4\\.1",
+     "product": "Oracle / Eclipse GlassFish Server Open Source Edition",
+     "release": "4.1",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "GlassFish 4.1 was released in 2014. Oracle transferred GlassFish to the Eclipse Foundation and the 4.1 open-source build was never covered by an Oracle commercial support offering, so there is no supported path for this exact build; confirm what, if anything, supports it in this environment."
+    },
+    {
+     "match": "WildFly/10|WildFly Application Server 10",
+     "product": "WildFly",
+     "release": "10",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "WildFly 10 was released in 2016. The WildFly community project maintains only recent releases and publishes no end-of-life calendar. Red Hat JBoss EAP 7.0 is the commercially supported derivative of this code base and has its own lifecycle - determine which build is installed before concluding it is unmaintained."
+    },
+    {
+     "match": "Jetty 9\\.4\\.",
+     "product": "Eclipse Jetty",
+     "release": "9.4.x (observed 9.4.27.v20200227)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Jetty 9.4.27 was released in February 2020. The Jetty 9.4 line has been succeeded by 10.x, 11.x and 12.x. Unlike GlassFish and WildFly, a specific end-of-life date IS recorded for Jetty 9.4 by endoflife.date - community support ending 2022-06-01 and security fixes ending 2025-08-14 - and the later of those precedes this assessment. That date comes from endoflife.date rather than from an Eclipse Foundation lifecycle announcement, so this entry still reports the instance at LOW and without an end-of-life assertion, which is conservative. Confirm the date against the Jetty project's own security policy and establish whether a commercial supplier maintains this build, then re-rate upward if confirmed."
+    },
+    {
+     "match": "WildFly Application Server 15\\.0\\.0 - 29\\.0\\.1",
+     "product": "WildFly",
+     "release": "fingerprint range 15.0.0 - 29.0.1",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "not_assessable",
+     "note": "NOT ASSESSABLE - the fingerprint range spans both long-unmaintained and recent releases. Do not emit."
+    }
+   ]
+  },
+  {
+   "category": "eol",
+   "cve": "NOCVE",
+   "cwe": "CWE-1104",
+   "id": "vendor-product-lifecycle-unconfirmed",
+   "name": "Legacy Vendor Product Detected - Support Status Requires Vendor Confirmation",
+   "severity": "LOW",
+   "cvss_v2_score": 2.6,
+   "cvss_v2_vector": "AV:N/AC:H/Au:N/C:P/I:N/A:N",
+   "cvss_v3_score": 3.7,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+   "summary": "The remote host exposes a vendor product whose advertised version or fingerprint indicates a legacy release, but for which no end-of-life date can be established with confidence from the scan data. In some cases the vendor publishes no public lifecycle calendar; in others the nmap fingerprint identifies the product by port behaviour rather than by a version string and may not be reliable at all. Each case is reported so the bank can confirm it, and in one case explicitly flagged as a probable false positive.",
+   "detection_result_tpl": "The service on {ip}:{port}/tcp was identified as '{version}'. {detail} The support status of this product requires vendor confirmation.",
+   "impact": "Where the product is genuinely a legacy release, it receives no security fixes and any defect disclosed since its last update is permanently unpatched. Backup and replication products of this kind are a particularly valuable target because they hold privileged credentials for the systems they protect and can read and write the data on them, so compromise of the backup tier frequently gives access to everything it backs up.",
+   "solution": "For each product listed, confirm the exact installed version on the host and check it against the vendor's support lifecycle, then upgrade or replace anything outside its support window. Where the entry is flagged below as a probable false positive, verify on the host what is actually listening on the port before taking any action, and close the finding if the product is not present. Restrict access to backup, replication and remote-control services to a dedicated management network in all cases.",
+   "solution_type": "Mitigation",
+   "affected": "HP Data Protector 8.00, Netatalk 3.1.12, Citrix ICA (fingerprint), and an nmap 'Microsoft Exchange log copier' fingerprint.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "The most important item in this entry is the probable false positive. nmap labels ports 10001 and 10002 on scope 2 host 198.51.100.10 'Microsoft Exchange 2010 log copier', which would ordinarily be a confirmed end-of-life finding, since Exchange 2010 left support on 2020-10-13. Three observations argue against it: the host is named BACKUP-02; port 10003 on the same host is StorageCraft Image Manager, so 10001-10003 is a contiguous block belonging to the backup product; and the Exchange log-replication service normally listens on 64327, not 10001. The fingerprint is a port-behaviour match rather than a version read. Asserting Exchange 2010 end-of-life here would very likely be wrong, so it is reported at LOW severity for verification instead. This is exactly the kind of case where a banner-derived assessment must defer to host-level validation.\n\nHP Data Protector 8.00 (build 596) on 198.51.100.10 dates from 2013 and is on the same payments-svc2 payment host already flagged for an unsupported operating system and an unsupported web server; the product has since passed through Micro Focus to OpenText, so confirm the current support position with OpenText. Netatalk 3.1.12 dates from 2018 and is an AFP file-sharing daemon on two scope 2 hosts. The 'Citrix Metaframe XP ICA' fingerprint on 5 scope 1 hosts is retained for completeness only and should be treated with strong scepticism: nmap matches the ICA browser service generically and applies this label to current Citrix products as well as to the long-obsolete MetaFrame XP, so it is not evidence of a legacy Citrix version. This is a banner/fingerprint-derived lifecycle judgement, not an authenticated patch-level audit: nmap -sV and netexec report the version a service advertises, and neither verifies exploitability nor models vendor backports. windows-cves.csv is empty in both scopes (systeminfo collection was blocked), so no WES-NG patch data corroborates these results. Confirm each host against the vendor lifecycle page and the organisation's support contracts before scheduling remediation.",
+   "references": [
+    "https://www.opentext.com/support",
+    "https://netatalk.io/",
+    "https://learn.microsoft.com/en-us/lifecycle/products/exchange-server-2010",
+    "https://support.citrix.com/article/CTX111618"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "PARSE service-cves.txt into service records: a line matching r'^Nmap scan report for (?:(\\S+) )?\\(?(?P<ip>\\d+\\.\\d+\\.\\d+\\.\\d+)\\)?\\s*$' opens a host block (group 1 = hostname when present); inside a block every line matching r'^(?P<port>\\d+)/(?P<proto>tcp|udp)\\s+open\\s+(?P<service>\\S+)\\s*(?P<version>.*)$' is one record. Ignore all lines beginning with '|' (nmap script output). This parse yields exactly 2936 port records over 295 hosts for the first scope and 773 port records over 81 hosts for the second scope - assert those counts as a parser self-test. (the first scope contains 296 'Nmap scan report for' blocks; 198.51.100.10 has no open-port line and therefore contributes no record, so 295 is the count of hosts carrying at least one record.) Walk eol_table in order against record['version'] and take the FIRST matching row. OVERRIDE OF THE STANDARD EMIT RULE: emit ONE finding per (ip, port) when the matched row has eol_date == null AND row['status'] == 'unconfirmed'; never emit for status 'not_assessable'. Bind {detail} = row['note']. The rendered text must say 'support status requires vendor confirmation' and must NOT assert end-of-life. Expected result: the first scope = 1 host / 1 port (198.51.100.10 port 5555, HP Data Protector 8.00). the second scope = 3 hosts / 4 ports (Netatalk 3.1.12 on 198.51.100.10 and 198.51.100.10, 1 port each; 'Microsoft Exchange 2010 log copier' on 198.51.100.10 ports 10001 and 10002). The 5 the first scope 'Citrix Metaframe XP ICA' ports MUST NOT emit - status 'not_assessable'.",
+   "eol_table": [
+    {
+     "match": "HP Data Protector 8\\.",
+     "product": "HP / Micro Focus / OpenText Data Protector",
+     "release": "8.00 (build 596)",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Data Protector 8.00 dates from 2013 and the product has since moved from HP to Micro Focus to OpenText. OpenText does not publish a single public end-of-support calendar for the HP-era releases, so confirm the support position directly with the vendor. This instance runs on the payments-svc2 payment host already flagged for an unsupported operating system and web server."
+    },
+    {
+     "match": "Netatalk 3\\.1\\.",
+     "product": "Netatalk",
+     "release": "3.1.12",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "Netatalk 3.1.12 was released in 2018 and has been succeeded by the 3.2 and 4.x lines. The project publishes no end-of-life calendar; confirm whether the build is maintained by the operating-system vendor (it is frequently a NAS appliance package, in which case the appliance firmware is what must be updated)."
+    },
+    {
+     "match": "Microsoft Exchange 2010 log copier",
+     "product": "Microsoft Exchange Server (fingerprint only)",
+     "release": "not established - probable false positive",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "unconfirmed",
+     "note": "PROBABLE FALSE POSITIVE - verify before acting. nmap's 'msexchange-logcopier' signature is a port-behaviour match and is not version-specific. On this host (the second scope 198.51.100.10) it appears on ports 10001 and 10002, immediately below StorageCraft Image Manager on 10003, and the host is named BACKUP-02; Exchange log replication normally uses port 64327. netexec additionally reports the host as Windows Server build 14393, which would bound any genuine Exchange installation at 2016 or earlier. Confirm what is listening on these ports before raising an Exchange end-of-life finding. Reference: Exchange Server 2010 left support on 2020-10-13."
+    },
+    {
+     "match": "Citrix Metaframe XP ICA",
+     "product": "Citrix",
+     "release": "not established",
+     "eol_date": null,
+     "extended_eol_date": null,
+     "status": "not_assessable",
+     "note": "NOT ASSESSABLE - nmap applies this label to the Citrix ICA browser service generically, including on current Citrix products, so it is not evidence of a legacy MetaFrame XP installation. Do not emit."
+    }
+   ]
+  }
+ ]
+}

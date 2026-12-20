@@ -263,6 +263,13 @@ Environment variables, all optional.
 | `DEPTH_WARN` | `3` | authenticated findings per host below which the self check warns |
 | `RESUME` | `0` | set to `1` to skip completed stages |
 | `MSRC_MONTHS` | `6` | months of Microsoft patch data to compile |
+| `ORG` | empty | the client name on the deliverable covers. Without it the run produces its own report and evidence and tells you how to build the four files afterwards |
+| `LABEL` | empty | engagement label, e.g. `January 2026` |
+| `REPORT` | `1` | set `0` to skip the deliverables entirely |
+| `KEEP_EVIDENCE` | `0` | set `1` to retain the raw evidence and the markdown report |
+| `KAMEKI_BRANDING` | empty | JSON file with your firm, contact address, logo and colours |
+| `KAMEKI_EXPECTED` | empty | per-engagement reconciliation assertions |
+| `KAMEKI_PRIOR_CLIENTS` | empty | identifiers of past engagements, so prose written against them is stripped |
 | `MIN_AUTH_PCT` | `1` | floor for credentialed coverage, as a percentage of live hosts. Below it the run fails the coverage gate and exits 3. Set `0` when an unauthenticated sweep is what you actually want |
 
 ### Exit codes
@@ -341,6 +348,89 @@ re-query and does not drift.
 | `LLM_ALLOW_EXTERNAL` | `0` | set to `1` to permit non-private endpoints |
 | `LLM_MAX_CALLS` | `60` | hard ceiling on requests per run |
 | `LLM_TIMEOUT` | `120` | per request timeout, seconds |
+
+---
+
+## The four deliverables
+
+kameKi's own report is a working document. It argues with itself, names the
+evidence file behind every number, and is meant to be read by whoever ran the
+scan. What a client receives is a different artefact, and producing it by hand
+is how the two drift apart.
+
+```bash
+ORG='Acme Bank' sudo ./kameki.sh run
+```
+
+ends with four files:
+
+| File | What it is |
+| --- | --- |
+| `<Org>-VA-<Label>-Executive-Vrms-<stamp>.pdf` | statistics, severity split, highest-risk assets, coverage |
+| `<Org>-VA-<Label>-Vulnerability-Summary-<stamp>.pdf` | per-host risk, services and ports, top findings |
+| `<Org>-VA-<Label>-Vulnerability-Assessment-<stamp>.pdf` | every finding in full, each naming its evidence |
+| `<Org>-VA-<Label>-Remediation-<stamp>.xlsx` | remediation detail, per-host worksheet, asset summary, CVE inventory |
+
+Build them later from evidence you already have:
+
+```bash
+./kameki.sh report --raw kameki-raw-2026-01-02 --org 'Acme Bank'
+```
+
+Counts are **material only**. A finding that describes a weakness is counted;
+an inventory row recording that a port answered, and a coverage statement
+recording where the assessment could not reach, are rolled up in their own
+tables instead. On one engagement that was 42 findings inside 659 rows, and
+reporting all 659 buried a High under hundreds of "a port answered".
+
+### Your identity on them
+
+The layout is kameKi's; the identity is yours. Without configuration the
+reports carry no logo, no firm name and a neutral palette.
+
+```bash
+export KAMEKI_BRANDING=~/branding.json
+```
+
+```json
+{
+  "firm": "Acme Security",
+  "contact_email": "reports@acme.example",
+  "logo": "~/brand/acme-logo.png",
+  "brand_dark": "#101820",
+  "brand_accent": "#0066CC"
+}
+```
+
+The cover is light, so a mark with pale lettering needs a dark version.
+
+Text is set in Selawik, Microsoft's metric-compatible substitute for Segoe UI,
+under the SIL Open Font License, which permits embedding. The workbook asks
+for Segoe UI by name instead, because a spreadsheet resolves fonts when it
+opens and gets the real one.
+
+### What happens to the evidence
+
+Once the four files exist, `kameki-raw-<date>/` and `kameki-<date>.md` are
+**removed**. `KEEP_EVIDENCE=1` retains them.
+
+Know what that costs before relying on the default. Every finding in those
+four files names the evidence file behind it, and once the directory is gone
+those citations no longer resolve. PCI DSS expects scan records to be
+retained, and an assessor asking to see the raw output cannot be answered
+from a deliverable alone. If the engagement is going anywhere near an audit,
+set `KEEP_EVIDENCE=1`.
+
+The removal happens only when the deliverables that replace the evidence were
+actually produced. A failed build leaves everything in place.
+
+### Requirements
+
+`reportlab`, `openpyxl` and `Pillow`, which `kameki.sh install` provides.
+Pillow is not optional despite only being used for the logo: reportlab hands
+it any PNG with an alpha channel. Without them the scan is unaffected and the
+four files are skipped with a note saying how to enable them. `kameki.sh
+doctor` reports the state of all of it.
 
 ---
 
@@ -559,7 +649,7 @@ so the evidence is printed rather than asserted.
 ./tests/run-all.sh
 ```
 
-Nine suites, no root and no network. Each one slices the real functions out of
+Ten suites, no root and no network. Each one slices the real functions out of
 `kameki.sh` with `sed` and drives them against stubs, so what is tested is
 what ships rather than a copy that drifts.
 
@@ -572,6 +662,7 @@ what ships rather than a copy that drifts.
 | `tests/bundle-archive.sh` | that the offline bundle opens with tools every box already has, and still accepts the older zstd bundles |
 | `tests/nxc-state.sh` | that a NetExec output file is classified before it is counted: a crash, a placeholder, a connection banner and real module output are five different states, not one number |
 | `tests/counting-honesty.sh` | each number this tool previously got wrong, with the old behaviour asserted alongside the new: LDAP signing read from a banner, an invalid module counted as a finding, exploit modules called clear without running, end-of-life taken from a guess tail, a `[+]` taken for a logon, and risk scored on an unanchored IP |
+| `tests/deliverables.sh` | that no client data ships in the generator, that identity is configuration rather than source, that the credential redaction cannot be skipped, and that the evidence is removed only once the files that replace it exist |
 | `tests/package-manager.sh` | that the installer selects apt, dnf, yum, zypper, pacman or apk, names each distribution's own packages, and makes no direct apt-get call outside the Debian bundle path |
 
 Each suite was checked by reintroducing the bug it exists to catch and

@@ -1,0 +1,768 @@
+{
+ "entries": [
+  {
+   "id": "kameki-service-detection",
+   "name": "Services",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine attempts to determine which service is running on each open remote port. It sends service-specific probes and matches the reply against a signature database, so that a service listening on a non-default port is still identified correctly. The result is recorded for the host and made available to the other detection routines in the scan. It is reported for informational purposes and carries no CVSS score.",
+   "detection_result_tpl": "A {service} service is running on this port. Concluded from version/product identification result: {version}",
+   "impact": "An attacker who can reach this port learns which product and version is listening on it. That information reduces the effort required to select relevant exploits and to plan a follow-on attack against the host.",
+   "solution": "No remediation is required for this informational entry. Confirm that the service is required on this host, disable it where it is not, and restrict access to it at the network layer to the source addresses that genuinely need it.",
+   "solution_type": "Mitigation",
+   "affected": "Any host exposing a network service on a reachable TCP port.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0001 (kameki.service.generic_detection). An accurate service inventory is the basis of every other check in this assessment; the banner that identifies the product is also the banner an attacker reads. Service exposure should be reviewed against the role the host is supposed to play, because ports that no longer serve a business function tend to remain unpatched. This entry is the catch-all: ports that match one of the specific detection routines below are reported under those entries instead of here.",
+   "references": [
+    "https://nmap.org/book/vscan.html",
+    "https://www.cisecurity.org/controls/inventory-and-control-of-software-assets"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Parse service-cves.txt line by line. Track the current host with /^Nmap scan report for (?:(\\S+) \\((\\d+\\.\\d+\\.\\d+\\.\\d+)\\)|(\\d+\\.\\d+\\.\\d+\\.\\d+))\\s*$/ (group 1 = hostname when present, groups 2/3 = IP). Match open ports with /^(\\d+)\\/tcp\\s+open\\s+(\\S+)(?:\\s+(.*?))?\\s*$/ giving port, service, version. Emit ONE finding per (ip,port) that reaches the end of this precedence chain without being claimed: (a) skip if service == 'tcpwrapped' (entry kameki-tcpwrapped-service-detection); (b) skip if port in {139,445} / port == 135 / (port == 3389 and service starts with 'ms-wbt-server') / port in {5985,5986} / service == 'ssh' / service matches /^(ssl\\/)?(http|https|http-alt|https-alt|http-proxy|vnc-http|oracleas-https|appserv-http|radan-http|ccproxy-http)\\??$/ and port not in {5985,5986} / service starts with 'ms-sql-s' / service starts with 'oracle-tns' / service in {'smtp','smtp?','smtps','smtps?'} / service in {'ftp','ftp?'} / service in {'telnet','telnet?'} / service starts with 'rpcbind' / service matches /^(veritas_pbx|netbackup|vnetd|bpcd|bpjava-msvc)\\??$/ -- each of those is claimed by its own entry; (c) skip if service ends with '?' AND version is empty (entry kameki-open-port-no-service-banner). Everything else emits here. Set {service} to the nmap service token with any trailing '?' removed and {version} to the version column (use 'no version banner returned' when the version column is empty). Expected volume: 492 rows in the first scope, 72 in the second scope."
+  },
+  {
+   "id": "kameki-open-port-no-service-banner",
+   "name": "Unidentified Service Running on Open TCP Port",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine reports TCP ports that accepted a connection but did not return a banner the signature database could match. The port is open and reachable, and the service behind it was guessed from the port number alone. It is reported for informational purposes so that the port is accounted for in the asset inventory and no CVSS score is assigned.",
+   "detection_result_tpl": "An unidentified service is listening on this port. The scanner completed the TCP handshake but the service returned no banner that could be matched; the name '{service}' is the port-number default and is not confirmed.",
+   "impact": "An open port with no identified service cannot be assessed for known vulnerabilities, so it represents attack surface that this assessment could not evaluate. It may also indicate a service that was installed outside the standard build process.",
+   "solution": "Identify the process bound to this port on the host and record it in the asset inventory. Disable the service if it is not required, and restrict access at the network layer to the source addresses that need it.",
+   "solution_type": "Mitigation",
+   "affected": "Any host exposing a TCP port whose service does not return an identifiable banner.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0002 (kameki.service.unidentified_port). Ports that answer but do not identify themselves are usually management agents, proprietary middleware, or an application listener bound to an ephemeral port. They are worth resolving because they fall outside both the vulnerability-matching in this report and, frequently, the organisation's own patch scope. The service name shown by the scanner in this case is the IANA default for the port number and should not be treated as confirmed.",
+   "references": [
+    "https://nmap.org/book/vscan.html",
+    "https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token ENDS WITH '?' (nmap's 'guessed, unconfirmed' marker) AND the version column is empty, and the port was not claimed by a port-specific entry (139,445,135,3389,5985,5986 and the service-specific families listed in kameki-service-detection). Set {service} to the raw token including the '?'. Expected volume: 308 rows in the first scope, 105 in the second scope."
+  },
+  {
+   "id": "kameki-tcpwrapped-service-detection",
+   "name": "TCP Wrapped Service Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine reports TCP ports that complete the TCP handshake and then close the connection before any application data is exchanged. That behaviour is characteristic of a service protected by a TCP wrapper, of an access control list on an intermediate device, or of a load balancer or firewall that accepts the connection on behalf of a back-end host. The port is reported as open, the service behind it could not be determined, and no CVSS score is assigned.",
+   "detection_result_tpl": "The connection to this port was accepted and then closed before any application banner was returned (tcpwrapped). The service behind the port could not be identified from the network.",
+   "impact": "The scanner cannot evaluate a service it cannot speak to, so any vulnerability present behind this port is not covered by this assessment. The open port itself confirms to an attacker that the host is reachable on that port.",
+   "solution": "Confirm on the host, or on the intervening firewall or load balancer, which service is bound to this port and whether the access control in front of it is intentional. Where the port serves no purpose, close it rather than leaving it accepting connections.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts whose TCP ports are fronted by an access control mechanism, load balancer, or firewall that accepts and immediately closes connections.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0003 (kameki.service.tcpwrapped). A tcpwrapped result is an observation about the network path, not about the host, and it can mean either that a control is working as designed or that a device in front of the host is answering for a service that no longer exists. In the second scope this pattern accounts for 234 of the 773 observed open ports, roughly 30 per cent, against 127 of 2,936 in the first scope, roughly 4 per cent. That difference is consistent with network equipment answering on behalf of the addresses behind it, and results for those addresses should be read with that in mind.",
+   "references": [
+    "https://nmap.org/book/vscan.html",
+    "https://nmap.org/book/man-port-scanning-basics.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token is exactly 'tcpwrapped'. This entry takes precedence over every other entry, so a tcpwrapped port is never also reported as SMB, RDP, WinRM or a web server. Expected volume: 127 rows in the first scope, 234 in the second scope."
+  },
+  {
+   "id": "kameki-smb-cifs-server-detection",
+   "name": "SMB/CIFS Server Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This script detects whether port 445 or port 139 is open and whether a CIFS/SMB server is running behind it. Port 445 carries SMB directly over TCP and port 139 carries SMB over the NetBIOS session service. The detection is reported for informational purposes and no CVSS score is assigned; the security properties of the SMB service itself are reported separately.",
+   "detection_result_tpl": "A {detail} server is running on this port. Banner: {version}",
+   "impact": "An SMB server reachable over the network exposes file shares, named pipes and the authentication surface behind them. An attacker may use this fact to gain more knowledge about the remote host, to enumerate shares and accounts, and to attempt credential-based access.",
+   "solution": "Confirm that SMB is required on this host. Where it is required, restrict TCP 139 and 445 at the network layer to the management and file-service networks that need them, and retire port 139 where the NetBIOS session service is no longer used.",
+   "solution_type": "Mitigation",
+   "affected": "Microsoft Windows hosts and Samba servers exposing TCP 139 or TCP 445.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0004 (kameki.service.smb_cifs_detection). SMB is the most heavily exercised protocol on a Windows estate and also the one most often used for lateral movement, because a single reachable SMB service accepts authentication attempts, exposes share enumeration, and carries the named-pipe endpoints that remote administration tools rely on. Recording every reachable SMB listener is the starting point for judging how far an attacker could move after a single credential compromise. The negotiated dialects and the message-signing posture of these services are reported under their own entries.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "references": [
+    "https://learn.microsoft.com/en-us/windows-server/storage/file-server/file-server-smb-overview",
+    "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where port is 139 or 445 and the service token is not 'tcpwrapped'. Set {detail} to 'SMB' when port == 139 and to 'CIFS' when port == 445, mirroring the two result strings in the reference report. Set {version} to the version column, or 'no version banner returned' when it is empty (nmap prints a bare 'microsoft-ds?' for many hosts). Expected volume: 466 rows in the first scope, 95 in the second scope."
+  },
+  {
+   "id": "kameki-dcerpc-msrpc-enumeration",
+   "name": "DCE/RPC and MSRPC Services Enumeration",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "Distributed Computing Environment / Remote Procedure Calls (DCE/RPC) or MSRPC services running on the remote host can be enumerated by connecting on port 135 and issuing the appropriate queries, because the endpoint mapper on that port returns the list of RPC interfaces registered on the host and the dynamic ports they listen on. This scan recorded only that the endpoint mapper is listening and reachable; it did not query it and does not list the registered interfaces for any host. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "A DCE endpoint resolution service seems to be running on this port. Banner: {version}",
+   "impact": "An attacker able to reach this port can query the endpoint mapper to learn which RPC interfaces the host exposes and on which dynamic ports they can be reached. That enumeration was not performed as part of this assessment.",
+   "solution": "Filter incoming traffic to this port so that only management hosts that genuinely require RPC can reach it, and apply the same restriction to the dynamic RPC port range the endpoint mapper hands out.",
+   "solution_type": "Mitigation",
+   "affected": "Microsoft Windows hosts exposing the RPC endpoint mapper on TCP 135.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0005 (kameki.service.dcerpc_endpoint_mapper). The endpoint mapper is a directory service for everything else the host offers over RPC, so reaching it tells an attacker which remote-administration, task-scheduling and service-control interfaces are available before any authentication is attempted. Because those interfaces are assigned dynamic high ports, restricting TCP 135 alone is not sufficient; the dynamic range has to be restricted with it.",
+   "references": [
+    "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements",
+    "https://learn.microsoft.com/en-us/windows/win32/rpc/rpc-start-page"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where port == 135 and the service token is not 'tcpwrapped' (the token is 'msrpc' on every matching host in both scopes). Set {version} to the version column, typically 'Microsoft Windows RPC'. Expected volume: 243 rows in the first scope, 46 in the second scope."
+  },
+  {
+   "id": "kameki-microsoft-rdp-detection",
+   "name": "Microsoft Remote Desktop Protocol Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "A service supporting the Microsoft Remote Desktop Protocol (RDP) is running at this host. Remote Desktop Services, formerly known as Terminal Services, is one of the components of Microsoft Windows (both server and client versions) that allows a user to access applications and data on a remote computer over a network. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "A service supporting the Microsoft Remote Desktop Protocol is running on this port. Banner: {version}",
+   "impact": "An RDP service reachable over the network accepts interactive logon attempts. An attacker may use it for credential guessing or for interactive access once a valid credential is obtained.",
+   "solution": "Restrict RDP to the administrative networks and jump hosts that require it, require Network Level Authentication, and enforce multi-factor authentication for interactive administrative logon.",
+   "solution_type": "Mitigation",
+   "affected": "Microsoft Windows hosts exposing Remote Desktop Services on TCP 3389.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0006 (kameki.service.rdp_detection). RDP is an interactive logon surface, which makes its exposure a different class of exposure from a file or database service: a single valid credential converts reachability into a desktop session on the host. It was found on 243 of the 296 live hosts in the first scope and on 54 of the 95 in the second scope, so lateral movement between those servers would require no additional tooling beyond credentials, and the internal firewall posture around TCP 3389 is therefore worth reviewing on its own merits.",
+   "references": [
+    "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/welcome-to-rds",
+    "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/clients/remote-desktop-allow-access"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where port == 3389 and the service token starts with 'ms-wbt-server' (this covers both 'ms-wbt-server' and the unconfirmed 'ms-wbt-server?'). Ports on 3389 whose service token is 'tcpwrapped' are excluded and reported under kameki-tcpwrapped-service-detection instead. Set {version} to the version column, typically 'Microsoft Terminal Services', or 'no version banner returned' when empty. Expected volume: 243 rows in the first scope, 46 in the second scope."
+  },
+  {
+   "id": "kameki-winrm-detection",
+   "name": "WinRM / WS-Management Service Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "Windows Remote Management (WinRM) is running at this port. WinRM is the Microsoft implementation of the WS-Management protocol, a standard SOAP-based, firewall-friendly protocol that allows hardware and operating systems from different vendors to interoperate. Every WinRM listener observed in this assessment was on TCP 5985; no TCP 5986 listener was found. On most of those hosts the listener identified itself as the Microsoft HTTP Server API (HTTP.sys), and on a minority it answered as WS-Management without returning a product banner. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "A WS-Man service is running at this port. The service supports Windows Remote Management (WinRM). Concluded from version/product identification result: {version}",
+   "impact": "WinRM provides remote command execution and remote PowerShell for authenticated administrators. An attacker holding a valid administrative credential can use this service to run code on the host without an interactive desktop session.",
+   "solution": "Restrict TCP 5985 and 5986 to the management network and the administration hosts that need them. Where WinRM is required across untrusted segments, use the HTTPS listener on 5986 rather than the cleartext listener on 5985.",
+   "solution_type": "Mitigation",
+   "affected": "Microsoft Windows hosts running the Windows Remote Management service on TCP 5985 (HTTP) or TCP 5986 (HTTPS).",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0007 (kameki.service.winrm_detection). WinRM is a remote-execution channel, so its reachability defines how easily an administrative credential turns into code execution across the estate. Every listener observed in these scopes is the plaintext HTTP listener on 5985; the payload is protected by the negotiated authentication layer rather than by TLS, so network-layer restriction carries more of the security burden than it would on the 5986 listener. Ports 5985 and 5986 are reported here rather than under web server detection even though nmap identifies the HTTP.sys banner, because the service is a management endpoint and not a web application.",
+   "references": [
+    "https://learn.microsoft.com/en-us/windows/win32/winrm/portal",
+    "https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/winrmsecurity"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where port is 5985 or 5986 and the service token is not 'tcpwrapped'. Only port 5985 occurs in either scope; no 5986 listener was observed. Observed tokens on 5985 are 'http' (241 in the first scope, 35 in the second scope, with version 'Microsoft HTTPAPI httpd 2.0 (SSDP/UPnP)'), 'wsman?' (9 in the second scope, no version banner) and 'tcpwrapped' (8 in the second scope), the last of which this rule excludes and kameki-tcpwrapped-service-detection claims. Set {version} to the version column, or 'no version banner returned' when empty. Expected volume: 241 rows in the first scope, 44 in the second scope."
+  },
+  {
+   "id": "kameki-ssh-server-type-and-version",
+   "name": "SSH Server Type and Version Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine identifies an SSH service on the remote port and records the server software and version string it presents during the protocol banner exchange. The banner is sent before authentication and is available to any client that can open a TCP connection to the port. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "An SSH server is running on this port. Remote SSH server banner: {version}",
+   "impact": "The SSH banner discloses the server implementation and its version. An attacker may use it to determine whether the host is running a build affected by a published vulnerability, without sending anything the host is likely to log as an attack.",
+   "solution": "Confirm that SSH is required on this host and restrict it to the administrative networks that need it. Keep the SSH server at a currently supported version, and enforce key-based authentication with multi-factor protection for administrative accounts.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running an SSH server, including OpenSSH, OpenSSH for Windows, Bitvise WinSSHD, and Cisco SSH implementations observed in this assessment.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0008 (kameki.service.ssh_detection). The SSH version banner is the single most useful pre-authentication datum on a Unix or network-device host, because the version alone determines which of the published OpenSSH issues apply. Several distinct implementations and a wide version spread were observed across these hosts, which indicates that SSH endpoints are being managed by more than one team or build process; consolidating them makes the patch position easier to assert. Any CVEs inferred from these banners are reported separately and are version-inferred rather than verified on the host.",
+   "references": [
+    "https://www.openssh.com/security.html",
+    "https://datatracker.ietf.org/doc/html/rfc4253"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token is exactly 'ssh' (any port; port 222 as well as port 22 occurs in the first scope). Set {version} to the version column verbatim, e.g. 'OpenSSH 8.1 (protocol 2.0)' and 'Bitvise WinSSHD 9.42 (FlowSsh 9.42; protocol 2.0)' in the first scope, and 'Cisco SSH 1.25 (protocol 2.0)' in the second scope; one the first scope port returns the bare version '(protocol 2.0)' with no product name. Use 'no version banner returned' when the version column is empty. Expected volume: 59 rows in the first scope, 11 in the second scope."
+  },
+  {
+   "id": "kameki-ssh-protocol-versions-supported",
+   "name": "SSH Protocol Versions Supported",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine records which versions of the SSH transport protocol the remote service offers, as stated in the protocol identification string exchanged at the start of the connection. SSH protocol version 1 is obsolete and cryptographically broken; version 2 is the current protocol. The observation is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "The remote SSH server supports the following SSH protocol versions: {detail}",
+   "impact": "Where only SSH protocol version 2 is offered, this entry confirms that the obsolete version 1 protocol is not available on the service. Where version 1 is offered, session confidentiality and integrity cannot be relied upon.",
+   "solution": "No remediation is required where the service offers protocol version 2 only. Any SSH service found offering protocol version 1 should have it disabled in the server configuration.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running an SSH server on a reachable TCP port.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0009 (kameki.protocol.ssh_versions). The protocol identification string is exchanged before key negotiation, so this observation is available without authentication and without a full handshake. Every SSH service reached in both scopes advertised protocol 2.0 and none advertised the obsolete protocol 1, which is a positive result worth recording explicitly. This entry reports only the protocol generation stated in the banner; the cipher, key exchange and MAC algorithms actually negotiated are not enumerated by this scan and are therefore not asserted here.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc4253",
+    "https://www.openssh.com/legacy.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token is exactly 'ssh' AND the version column contains the literal substring 'protocol ' . Extract the value with /protocol ([0-9.]+)/ from the version column and set {detail} to that value (every match in both scopes is '2.0'). Do NOT emit for SSH ports whose version column has no 'protocol' clause. Expected volume: 59 rows in the first scope, 11 in the second scope."
+  },
+  {
+   "id": "kameki-web-server-detection",
+   "name": "Web Server Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine identifies a web server listening on the remote port, including web servers that listen on a port other than 80 or 443, and records the product and version it reports. Where the service is wrapped in TLS it is reported as a web server running through SSL. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "A web server is running on this port{detail}. Concluded from version/product identification result: {version}",
+   "impact": "A reachable web server exposes application content and the web technology stack behind it. An attacker may use the product and version the service discloses in its banner or Server response header to narrow the set of published issues that could apply and to identify the application framework in use.",
+   "solution": "Confirm that the web service is required on this host and restrict it to the networks that need it. Suppress product and version detail in the HTTP response headers, and keep the web server at a currently supported and patched version.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running an HTTP or HTTPS service, including Microsoft IIS, Microsoft HTTPAPI (HTTP.sys), Apache httpd, nginx, Apache Tomcat, Oracle GlassFish, Werkzeug and Splunkd listeners observed in this assessment.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0010 (kameki.service.web_detection). Web listeners are typically the widest application-layer surface an estate exposes, and they are easy to miss in an inventory built from ports 80 and 443 alone: listeners frequently sit on other ports. Where a listener is an HTTP.sys endpoint published by an application rather than by a managed web server, ownership of the listener and ownership of patching the application behind it are often different teams. The hosts and ports actually observed are listed in this finding; the application content served on them was not assessed as part of this scan.",
+   "references": [
+    "https://owasp.org/www-project-web-security-testing-guide/",
+    "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Server"
+   ],
+   "source_files": [
+    "service-cves.txt",
+    "web.gnmap",
+    "web-hosts.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token matches /^(ssl\\/)?(http|https|http-alt|https-alt|http-proxy|vnc-http|oracleas-https|appserv-http|radan-http|ccproxy-http)\\??$/ AND port is not in {5985,5986} (those are WinRM) AND the service token is not 'tcpwrapped'. Note the anchor: 'ncacn_http' must NOT match, it is RPC over HTTP and belongs to kameki-service-detection. Set {detail} to ' through SSL' when the service token starts with 'ssl/' and to the empty string otherwise. Set {version} to the version column, or 'no product banner returned' when empty. Cross-check only: every (ip,port) emitted here for a port in {80,443,8000,8080,8443,9443} should also appear in web.gnmap on a line matching /^Host: <ip> .*Ports: .*\\b<port>\\/open\\/tcp/ and the ip should appear in web-hosts.txt; log a mismatch rather than suppressing the finding. Expected volume: 434 rows in the first scope, 93 in the second scope."
+  },
+  {
+   "id": "kameki-ssl-tls-service-detection",
+   "name": "SSL/TLS Wrapped Service Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine records that the service on the remote port answered an SSL/TLS handshake, so the application protocol behind it is carried inside a TLS session. It is reported for informational purposes as part of the encrypted-service inventory and no CVSS score is assigned. This entry states only that TLS was negotiated; it does not enumerate the protocol versions, cipher suites or certificate properties of the endpoint.",
+   "detection_result_tpl": "A TLS-wrapped service answered on this port. The application protocol identified inside the TLS session was '{detail}'. Concluded from version/product identification result: {version}",
+   "impact": "The presence of a TLS listener confirms that an encrypted service is reachable on this port. Where the TLS configuration of that listener is weak or its certificate is invalid, the protection the encryption is intended to provide is reduced, so each endpoint listed here is a candidate for a dedicated TLS configuration review.",
+   "solution": "Include this endpoint in the organisation's TLS configuration baseline: disable protocol versions earlier than TLS 1.2, remove cipher suites without forward secrecy, and confirm the certificate is issued by a trusted authority, matches the name clients use, and is within its validity period.",
+   "solution_type": "Mitigation",
+   "affected": "Any host exposing a service wrapped in SSL/TLS on a reachable TCP port.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0011 (kameki.protocol.tls_wrapped_service). This entry exists to give the TLS estate a boundary: it lists every port on which a TLS handshake completed, so the organisation knows which endpoints a certificate and cipher-suite review has to cover. The scan profile used here identified TLS by service negotiation only and did not run a cipher or certificate enumeration, so no claim is made in this report about the protocol versions or certificates these endpoints offer. Those endpoints should be assessed with a dedicated TLS check before the TLS posture is signed off.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc8446",
+    "https://www.ssllabs.com/projects/best-practices/"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token STARTS WITH the literal 'ssl/' (tokens actually present in the data include 'ssl/http', 'ssl/https', 'ssl/https?', 'ssl/https-alt', 'ssl/https-alt?', 'ssl/ldap', 'ssl/grpc', 'ssl/sip', 'ssl/vmware-auth', 'ssl/pharos?', 'ssl/intermapper?', 'ssl/landesk-rc' and 'ssl/unknown'; 'ssl/http-alt' does not occur in either scope). This entry is ADDITIVE: a port such as 443/ssl/http is reported both here and under kameki-web-server-detection, which mirrors the reference report where a single port yields both a service-detection row and an SSL/TLS row. Set {detail} to the service token with the leading 'ssl/' and any trailing '?' removed, and {version} to the version column or 'no product banner returned' when empty. Expected volume: 132 rows in the first scope, 35 in the second scope."
+  },
+  {
+   "id": "kameki-iis-detection-consolidation",
+   "name": "Microsoft Internet Information Services (IIS) Detection Consolidation",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine consolidates the detections of Microsoft Internet Information Services (IIS) on a host and reports the product version recorded in the scanner's service-version column, which is itself derived from the HTTP Server response header. It is reported for informational purposes as part of the software inventory and no CVSS score is assigned.",
+   "detection_result_tpl": "Detected Microsoft Internet Information Services (IIS). Version: {detail}. Location: {port}/tcp. Concluded from version/product identification result: {version}",
+   "impact": "The IIS version is disclosed to any client that requests a page from the server. An attacker may use it to determine which published issues apply to the host and to infer the underlying Windows release.",
+   "solution": "Suppress or generalise the Server response header on public-facing IIS instances, and keep IIS and the Windows release hosting it within vendor support with current security updates applied.",
+   "solution_type": "Mitigation",
+   "affected": "Microsoft Windows hosts running Internet Information Services.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0012 (kameki.product.iis_consolidation). The IIS major version is tied to the Windows release that carries it, so the header doubles as an operating-system indicator even where OS detection is otherwise inconclusive. Consolidating the IIS instances across the estate shows where each IIS major version is concentrated, which is the input to a support-lifecycle review. This scan did not determine the support status of any Windows release, so no host is asserted here to be out of support. This entry reports the version as presented by the server; a host administrator can change the header, so it should be confirmed on the host before it is used as evidence of patch level.",
+   "references": [
+    "https://learn.microsoft.com/en-us/iis/get-started/whats-new-in-iis-10/",
+    "https://learn.microsoft.com/en-us/lifecycle/products/"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the version column contains the literal substring 'Microsoft IIS httpd'. Extract {detail} with /Microsoft IIS httpd ([0-9.]+)/ from the version column. Values actually observed are 10.0 (146 ports) and 8.5 (6 ports) in the first scope and 10.0 (12 ports) in the second scope; no other IIS version occurs in either scope. The adjacent script line /^\\|_http-server-header:\\s*(.*)$/ is NOT used by this rule and must not be parsed for it. This entry is ADDITIVE to kameki-web-server-detection, matching the reference report which emits both a Services row and a product-consolidation row for the same port. Expected volume: 152 rows in the first scope, 12 in the second scope."
+  },
+  {
+   "id": "kameki-openssh-detection-consolidation",
+   "name": "OpenSSH Detection Consolidation",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine consolidates the detections of the OpenSSH server on a host and reports the product version taken from the SSH protocol banner. It is reported for informational purposes as part of the software inventory and no CVSS score is assigned.",
+   "detection_result_tpl": "Detected OpenSSH Server. Version: {detail}. Location: {port}/tcp. Concluded from version/product identification result: {version}",
+   "impact": "The OpenSSH version is disclosed before authentication to any client that can open a connection to the port. An attacker may use it to determine which published OpenSSH issues apply to the host.",
+   "solution": "Keep OpenSSH at a currently supported release and apply the vendor or distribution security updates for it. Where the banner is not required for client compatibility, suppress the detailed version string in the server configuration.",
+   "solution_type": "VendorFix",
+   "affected": "Hosts running the OpenSSH server, including the OpenSSH for Windows port.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0013 (kameki.product.openssh_consolidation). OpenSSH versions in this estate span several major releases, and the older ones carry published issues that are fixed only by upgrading rather than by configuration. Note that several of these hosts run vendor-packaged builds, where the distribution backports security fixes without changing the version string in the banner; that is the reason version-inferred CVE findings against these services require host-level confirmation before they are accepted or dismissed.",
+   "references": [
+    "https://www.openssh.com/releasenotes.html",
+    "https://www.openssh.com/security.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the version column contains the literal substring 'OpenSSH'. Extract {detail} with /OpenSSH[ _]([^ (]+)/ from the version column (values observed include 9.6p1, 8.7, 8.2, 8.1, 8.0, 7.5, 7.4, 5.3 and the string 'for_Windows_9.2'). This entry is ADDITIVE to kameki-ssh-server-type-and-version. Expected volume: 54 rows in the first scope, 9 in the second scope."
+  },
+  {
+   "id": "kameki-mssql-listener-detection",
+   "name": "Microsoft SQL Server TCP/IP Listener Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine detects a Microsoft SQL Server TCP/IP listener on the remote port and records the product version it reports during the pre-login exchange. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "A Microsoft SQL (MSSQL) Server TCP/IP listener seems to be running on this port. Concluded from version/product identification result: {version}",
+   "impact": "A reachable database listener accepts authentication attempts and discloses its version before authentication. An attacker may use it for credential guessing against database logins and to determine which database-level issues apply.",
+   "solution": "Restrict the SQL Server listener to the application servers that require it rather than exposing it to general user networks, and keep the instance on a supported release with current cumulative updates applied.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running Microsoft SQL Server with the TCP/IP protocol enabled.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0014 (kameki.service.mssql_listener). A database listener reachable from a general user network is a standing credential-guessing target and an unnecessary widening of the data-tier boundary, independent of whether the instance itself is fully patched. The version string returned here identifies the release and build, which is also what determines the support and patch position of the instance; end-of-life and version-inferred vulnerability findings for these instances are reported under their own entries.",
+   "references": [
+    "https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/configure-a-server-to-listen-on-a-specific-tcp-port",
+    "https://learn.microsoft.com/en-us/sql/sql-server/end-of-support/sql-server-end-of-life-overview"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token starts with 'ms-sql-s' (covers 'ms-sql-s' and 'ms-sql-s?'). Ports are typically 1433 but named instances on other ports also match. Set {version} to the version column, e.g. 'Microsoft SQL Server 2016 13.00.6475', or 'no version banner returned' when empty. Expected volume: 65 rows in the first scope, 6 in the second scope."
+  },
+  {
+   "id": "kameki-oracle-tns-listener-detection",
+   "name": "Oracle Database TNS Listener Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine detects an Oracle Transparent Network Substrate (TNS) listener on the remote port. The TNS listener brokers client connections to the database instances registered with it. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "An Oracle Database TNS listener seems to be running on this port. Concluded from version/product identification result: {version}",
+   "impact": "A reachable TNS listener accepts connection requests and, depending on its configuration, may disclose the service names and instances registered with it. An attacker may use that information to target database authentication directly.",
+   "solution": "Restrict the TNS listener to the application servers that require it, set a listener password or enable local-only administration where the version supports it, and keep the database home current with the quarterly Critical Patch Updates.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running an Oracle Database TNS listener, typically on TCP 1521.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0015 (kameki.service.oracle_tns_listener). The TNS listener is the entry point to every database instance registered with it, so its network reachability rather than the database's own access control determines who can begin an authentication attempt. Listener status and service-name enumeration were not attempted in this assessment; this entry records reachability only.",
+   "references": [
+    "https://docs.oracle.com/en/database/oracle/oracle-database/19/netag/configuring-and-administering-oracle-net-listener.html",
+    "https://www.oracle.com/security-alerts/"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token starts with 'oracle-tns' (covers 'oracle-tns' and 'oracle-tns?'). Set {version} to the version column, or 'no version banner returned' when empty. Expected volume: 22 rows in the first scope, 11 in the second scope."
+  },
+  {
+   "id": "kameki-smtp-server-detection",
+   "name": "SMTP Server Type and Version Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine detects an SMTP service on the remote port and records the greeting banner it returns on connection. The banner is presented before any command is issued. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "An SMTP server is running on this port. Concluded from version/product identification result: {version}",
+   "impact": "The SMTP greeting discloses the mail product in use and often the host name of the server. An attacker may use it to identify the mail platform, to target platform-specific issues, and to test whether the service relays mail or discloses valid recipients.",
+   "solution": "Restrict the SMTP listener to the relays and clients that require it, generalise the greeting banner so that it does not disclose the product and internal host name, and confirm that the service does not accept unauthenticated relay or disclose recipient validity.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running an SMTP service, including the Microsoft Exchange transport service observed in this assessment.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0016 (kameki.service.smtp_detection). An SMTP listener reachable from an internal user network is a common path for internal phishing and for message injection that appears to originate from the organisation's own infrastructure, because internal relays are often configured to trust the source network rather than an authenticated sender. The banner also identifies the mail platform, which narrows the set of applicable issues for an attacker. Recipient-enumeration behaviour on these services is reported separately where it was observed.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc5321",
+    "https://learn.microsoft.com/en-us/exchange/mail-flow/mail-flow"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token is in {'smtp','smtp?','smtps','smtps?'} (in the first scope the matching token is always 'smtp', on ports 25, 465 and 587; the 'smtps' and 'smtps?' tokens do not occur in either scope but are kept in the rule so the generator is deterministic if they appear). Set {version} to the version column, e.g. 'Microsoft Exchange smtpd', or 'no version banner returned' when empty. Expected volume: 32 rows in the first scope, 0 in the second scope (the single scope-2 port 25 is tcpwrapped and is reported under kameki-tcpwrapped-service-detection)."
+  },
+  {
+   "id": "kameki-ftp-banner-detection",
+   "name": "FTP Banner Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine detects an FTP service on the remote port and records the greeting banner it returns on connection. The detection is reported for informational purposes and no CVSS score is assigned. The confidentiality properties of the FTP service itself are assessed separately.",
+   "detection_result_tpl": "An FTP server is running on this port. Concluded from version/product identification result: {version}",
+   "impact": "The FTP greeting discloses the server product and frequently the host operating system. An attacker may use it to identify the platform and to test the service for anonymous access and for credential guessing.",
+   "solution": "Replace FTP with SFTP or FTPS for any transfer that carries credentials or business data. Where the service must remain, restrict it to the hosts that require it, disable anonymous access, and generalise the greeting banner.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running an FTP service, including the HP-UX/AIX and Microsoft FTP implementations observed in this assessment.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0017 (kameki.service.ftp_detection). FTP banners are unusually informative because most implementations name the host operating system as well as the daemon, which is often the only operating-system evidence available for a Unix host that does not expose SMB. FTP services also tend to be long-lived integration endpoints that outlive the process that created them, so each one found is worth tracing back to an owner. This entry records the presence of the service only; anonymous access and cleartext-credential exposure are reported under their own entries where they were observed.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc959",
+    "https://datatracker.ietf.org/doc/html/rfc4217"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token is in {'ftp','ftp?'}. Set {version} to the version column, e.g. 'HP-UX or AIX ftpd 4.2' or 'Microsoft ftpd', or 'no version banner returned' when empty. Expected volume: 14 rows in the first scope, 2 in the second scope."
+  },
+  {
+   "id": "kameki-telnet-service-detection",
+   "name": "Telnet Service Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine detects a Telnet service on the remote port and records the banner it returns on connection. The detection is reported for informational purposes and no CVSS score is assigned. The cleartext-credential exposure inherent to the Telnet protocol is assessed as a separate finding.",
+   "detection_result_tpl": "A Telnet server is running on this port. Concluded from version/product identification result: {version}",
+   "impact": "The Telnet banner identifies the host platform. Because the protocol carries the login session without encryption, the presence of the service also means any credential used against it is exposed to anyone able to observe the network path.",
+   "solution": "Replace Telnet with SSH for all interactive administration. Where a legacy system cannot support SSH, restrict the service to a dedicated management segment and record the exception with a review date.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running a Telnet service, including the AIX telnetd implementation observed in this assessment.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0018 (kameki.service.telnet_detection). Telnet services in a modern estate almost always belong to legacy Unix or appliance platforms that were never migrated, and they tend to be administered with high-privilege accounts. The service is recorded here as part of the inventory so that the population needing migration is explicit and countable; the confidentiality issue arising from the protocol itself is reported separately.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc854",
+    "https://www.ibm.com/docs/en/aix/7.3?topic=t-telnetd-daemon"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token is in {'telnet','telnet?'}. Set {version} to the version column, e.g. 'AIX telnetd', or 'no version banner returned' when empty. Expected volume: 10 rows in the first scope, 0 in the second scope."
+  },
+  {
+   "id": "kameki-rpc-portmapper-detection",
+   "name": "RPC Portmapper Service Detection (TCP)",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine detects the ONC RPC portmapper (rpcbind) service on the remote port. The portmapper maps RPC program numbers to the ports on which those programs listen, so that a client can locate services such as NFS and the network lock manager. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "An ONC RPC portmapper (rpcbind) service is running on this port. Concluded from version/product identification result: {version}",
+   "impact": "An attacker who can query the portmapper learns which RPC programs the host runs and on which ports they listen, which identifies further services such as NFS exports and lock managers without needing to scan for them.",
+   "solution": "Restrict access to the portmapper and to the dynamic RPC ports it publishes to the hosts that require RPC services. Disable rpcbind and the RPC-dependent services on hosts that do not use NFS or other ONC RPC applications.",
+   "solution_type": "Mitigation",
+   "affected": "Unix and Linux hosts running rpcbind/portmap on TCP 111, together with the RPC programs registered with it.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0019 (kameki.service.rpc_portmapper). The portmapper is a directory of the host's RPC surface, so reaching it saves an attacker the work of discovering NFS and lock-manager ports individually. On the hosts in this assessment it appears alongside nlockmgr and NFS-related ports, which indicates file-sharing services in active use; those exports and their access controls are worth a targeted review, which this network-level scan did not perform.",
+   "references": [
+    "https://datatracker.ietf.org/doc/html/rfc1833",
+    "https://man7.org/linux/man-pages/man8/rpcbind.8.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token starts with 'rpcbind' (covers 'rpcbind' and 'rpcbind?'); port 111 in practice. Set {version} to the version column, or 'no version banner returned' when empty. Expected volume: 33 rows in the first scope, 8 in the second scope."
+  },
+  {
+   "id": "kameki-netbackup-service-detection",
+   "name": "Veritas NetBackup Service Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine identifies a Veritas NetBackup service on the remote port. The NetBackup client and its PBX broker listen on well-known ports so that the backup server can reach the client to run scheduled jobs. The detection is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "A Veritas Network Utility service seems to be running on this port. Concluded from version/product identification result: {version}",
+   "impact": "A backup agent reachable over the network is a privileged service: it can read the data on the host it protects and, in many deployments, accepts instructions from the backup server. An attacker may use it to identify the backup infrastructure and the hosts enrolled in it.",
+   "solution": "Restrict the NetBackup client ports to the backup servers and media servers that need to reach them, and keep the NetBackup client at a currently supported and patched version.",
+   "solution_type": "Mitigation",
+   "affected": "Hosts running a Veritas NetBackup client or PBX broker, typically on TCP 1556 and TCP 13782.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0020 (kameki.service.netbackup_detection). Backup agents run with the privilege required to read everything on the host, which makes the backup network one of the highest-value lateral paths in an estate and a reason to keep its ports restricted to the backup infrastructure rather than reachable from user networks. The population found here also serves as a cross-check on backup coverage: a production host in this assessment that does not appear in this list is worth confirming against the backup inventory.",
+   "references": [
+    "https://www.veritas.com/content/support/en_US/security",
+    "https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "Same parse as kameki-service-detection. Emit one finding per (ip,port) where the service token matches /^(veritas_pbx|netbackup|vnetd|bpcd|bpjava-msvc)\\??$/ and the token is not 'tcpwrapped'. Note that many 13782/tcp ports in the first scope return 'tcpwrapped' and are therefore reported under kameki-tcpwrapped-service-detection instead, not here. Set {version} to the version column, or 'no version banner returned' when empty. Expected volume: 147 rows in the first scope, 0 in the second scope."
+  },
+  {
+   "id": "kameki-smb-login-successful",
+   "name": "SMB Log In Successful For Authenticated Checks",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This script attempts to log in to the remote host over SMB using the credentials supplied for the assessment. Where the login succeeds, the host is marked as available for the authenticated portion of the scan. The outcome is reported for informational purposes so that the coverage of the assessment is auditable, and no CVSS score is assigned.",
+   "detection_result_tpl": "It was possible to log into the remote host {ip} using the SMB protocol with the provided domain credentials. Authenticated checks are enabled for this host. Credential used: the domain account supplied for this assessment (password [REDACTED:password]).",
+   "impact": "No adverse impact. This entry records that the authenticated portion of the assessment covered this host, so that the results for it can be distinguished from results gathered without credentials.",
+   "solution": "No remediation is required. The result confirms the credential supplied for the assessment was accepted; retain it only for the duration of the engagement and rotate it on completion.",
+   "solution_type": "Workaround",
+   "affected": "Hosts accepting SMB authentication with the domain credentials supplied for this assessment.",
+   "detection_reliability": "Authenticated SMB check via valid domain credentials.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0021 (kameki.scan.smb_login_success). Scan coverage is a property of the report, not of the host, and recording it per host is what allows a reader to tell the difference between 'no finding' and 'not examined'. The hosts listed under this entry are the ones where share enumeration, local group membership and password policy could be read; the hosts under the corresponding failure entry are not. Credentials are never reproduced in this report.",
+   "references": [
+    "https://learn.microsoft.com/en-us/windows-server/storage/file-server/file-server-smb-overview",
+    "https://csrc.nist.gov/pubs/sp/800/115/final"
+   ],
+   "source_files": [
+    "auth-ok.txt",
+    "auth-status.txt"
+   ],
+   "detection_logic": "Read auth-ok.txt: one IPv4 address per non-empty line. Emit one finding per IP, with the port column set to '445/tcp'. Enrich {hostname} from the auth-status.txt line for that IP by matching /^SMB\\s+<ip>\\s+445\\s+(\\S+)\\s/ (group 1 is the NetBIOS name); fall back to the hostname from the service-cves.txt 'Nmap scan report for' line, else leave empty. NEVER open working-creds.txt: it is deliberately absent from source_files, and the password is always rendered as the literal '[REDACTED:password]'. Expected volume: 197 rows in the first scope, 0 in the second scope (scope 2 had no successful SMB authentication and therefore emits none of these)."
+  },
+  {
+   "id": "kameki-smb-login-failed",
+   "name": "SMB Log In Failed For Authenticated Checks",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This script attempts to log in to the remote host over SMB using the credentials supplied for the assessment. Where the login does not succeed, the host cannot be examined with authenticated checks and only the results obtainable without credentials are available for it. The outcome is reported for informational purposes so that the coverage of the assessment is auditable, and no CVSS score is assigned.",
+   "detection_result_tpl": "It was NOT possible to log into the remote host {ip} using the SMB protocol with the provided domain credentials. Authenticated checks are not enabled for this host, and the results reported for it are unauthenticated. Credential used: the domain account supplied for this assessment (password [REDACTED:password]).",
+   "impact": "No adverse impact on the host. The consequence is to the assessment rather than to the system: configuration weaknesses that are only visible to an authenticated session, including local group membership, share permissions and local password policy, were not examined on this host.",
+   "solution": "No remediation is required on the host. To close the coverage gap, supply a credential that is valid on this host, or confirm that the host is outside the domain whose credentials were provided, and re-run the authenticated portion of the assessment.",
+   "solution_type": "Workaround",
+   "affected": "Hosts that did not accept SMB authentication with the domain credentials supplied for this assessment.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0022 (kameki.scan.smb_login_failure). A failed authenticated check is a limit on the assessment, not a clean result for the host, and it should be read that way when the findings are compared between hosts. A login can fail because the host is not a member of the domain whose credentials were supplied, because the account is not permitted to authenticate to it, or because a local policy blocks the logon type. In the second scope every attempt failed, so the whole of that scope's results are unauthenticated and its low finding counts should not be read as evidence of a stronger configuration than the first scope.",
+   "references": [
+    "https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/network-access-restrict-anonymous-access-to-named-pipes-and-shares",
+    "https://csrc.nist.gov/pubs/sp/800/115/final"
+   ],
+   "source_files": [
+    "auth-fail.txt",
+    "auth-status.txt"
+   ],
+   "detection_logic": "Read auth-fail.txt: one IPv4 address per non-empty line. Emit one finding per IP, with the port column set to '445/tcp'. Enrich {hostname} the same way as kameki-smb-login-successful. NEVER open working-creds.txt; the password is always rendered as the literal '[REDACTED:password]'. Do NOT use auth-fail-raw.txt as the failure list: in the first scope it holds 242 lines, which is the full set of hosts an authentication was attempted against (197 successes plus 45 failures), not the failures alone. Expected volume: 45 rows in the first scope, 60 in the second scope."
+  },
+  {
+   "id": "kameki-host-alive-detection",
+   "name": "Host Alive Detection (Ping Host)",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine records that the target responded to the host discovery phase of the scan and was therefore treated as a live asset for the remainder of the assessment. Discovery used an ICMP echo request together with TCP probes to ports 445, 3389 and 22. The result is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "The host {ip} ({hostname}) responded to the discovery probes and was scanned as a live asset.",
+   "impact": "No adverse impact. The entry establishes that the address was reachable from the scanning position and that the results reported for it reflect an actual response rather than an assumption.",
+   "solution": "No remediation is required. Confirm that each address listed is an asset the organisation expects to be live and reachable from the network segment the scan was run from.",
+   "solution_type": "Mitigation",
+   "affected": "All addresses in scope that responded to host discovery.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0023 (kameki.scan.host_alive). The live-asset list defines the denominator for every statistic in this report, so it is recorded per host rather than only as a count. A host that does not appear here was not assessed; that may mean the address is unused, or that it was unreachable from the scanning position or blocked by a filtering device, and the distinction between those cases cannot be made from this scan alone. Addresses that never responded are listed in the scan coverage section rather than here.",
+   "references": [
+    "https://nmap.org/book/man-host-discovery.html",
+    "https://csrc.nist.gov/pubs/sp/800/115/final"
+   ],
+   "source_files": [
+    "live.txt",
+    "discovery.txt",
+    "discovery.gnmap"
+   ],
+   "detection_logic": "Read live.txt: one IPv4 address per non-empty line. Emit one finding per IP, with the port column set to 'general/tcp' (matching the reference report's host-level rows). Resolve {hostname} from discovery.txt by matching /^Nmap scan report for (\\S+) \\(<ip>\\)$/ (group 1 is the hostname); where discovery.txt prints only the bare IP, as it does throughout scope 2, set {hostname} to 'no reverse name'. Expected volume: 296 rows in the first scope, 81 in the second scope."
+  },
+  {
+   "id": "kameki-os-detection-consolidation",
+   "name": "OS Detection Consolidation and Reporting",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine consolidates the operating-system evidence collected for a host from the service banners observed during the scan and, where SMB was reachable, from the operating-system string the host reports in its SMB session setup. It is reported for informational purposes as part of the asset inventory and no CVSS score is assigned.",
+   "detection_result_tpl": "Detected operating system: {detail}. Concluded from the evidence available for host {ip} ({hostname}).",
+   "impact": "The operating system and build of a host are disclosed to unauthenticated clients through its service banners. An attacker may use that to determine which platform-level issues apply before attempting anything the host would record as an attack.",
+   "solution": "No remediation is required for this informational entry. Use it to confirm the asset inventory, and treat any host reporting an operating system that is out of vendor support as a candidate for the remediation plan.",
+   "solution_type": "Mitigation",
+   "affected": "All hosts for which operating-system evidence was observed during the scan.",
+   "detection_reliability": "Remote probe that does some analysis but which is not always fully reliable.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0024 (kameki.host.os_consolidation). Operating-system attribution here is inferred from service banners rather than from an authenticated query, and the SMB service banner in particular reports a broad range, such as 'Windows Server 2008 R2 - 2012', rather than an exact build. The operating-system strings gathered over SMB from netexec are considerably more precise, including the build number, and should be preferred where a host appears in both sources. Where the two disagree, the SMB-derived value is the one to trust, and neither replaces the organisation's own configuration management record.",
+   "references": [
+    "https://nmap.org/book/osdetect.html",
+    "https://learn.microsoft.com/en-us/lifecycle/products/"
+   ],
+   "source_files": [
+    "service-cves.txt",
+    "auth-status.txt"
+   ],
+   "detection_logic": "Build a per-host OS string from two sources. (1) From auth-status.txt, match /^SMB\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+)\\s+445\\s+(\\S+)\\s+\\[\\*\\]\\s+(.*?)\\s+\\(name:/ -- group 1 = IP, group 2 = NetBIOS name, group 3 = the OS string, e.g. 'Windows Server 2012 R2 Standard 9600 x64'. Note auth-status.txt repeats each host on many lines, so deduplicate by IP. (2) From service-cves.txt, track the current host with the 'Nmap scan report for' regex and take that host's /^Service Info: (.*)$/ line, extracting the text after 'OS: ' or 'OSs: ' up to the next ';' (e.g. 'Windows', 'Windows, Windows Server 2008 R2 - 2012', 'Unix, AIX', 'IOS'). Emit ONE finding per live host that has evidence from at least one source, with the port column set to 'general/tcp'. Set {detail} to the auth-status.txt value when present, otherwise to the Service Info value; where both exist and differ, print the auth-status.txt value followed by ' (service banners indicate: <Service Info value>)'. Resolve {hostname} in this order: the NetBIOS name from the auth-status.txt line for that IP, matched with /^SMB\\s+<ip>\\s+445\\s+(\\S+)\\s/; else the hostname on the service-cves.txt 'Nmap scan report for <name> (<ip>)' line; else the literal 'no reverse name'. The fallback is load-bearing: service-cves.txt names 153 of 295 the first scope hosts and 0 of 95 the second scope hosts, so in the second scope the NetBIOS name is the only source and hosts absent from auth-status.txt render 'no reverse name'. Expected volume: 257 rows in the first scope, 64 in the second scope. (First scope: 242 hosts from auth-status.txt, 257 from Service Info, union 257 -- every auth-status host also has a Service Info line. Second scope: 60 from auth-status.txt, 52 from Service Info, union 64.)"
+  },
+  {
+   "id": "kameki-cpe-inventory",
+   "name": "CPE Inventory",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine reports the Common Platform Enumeration (CPE) identifiers derived for the host from the products identified during the scan. CPE is the standard naming scheme used to match a product and version against published vulnerability data. The inventory is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "The following Common Platform Enumeration identifiers were derived for host {ip} ({hostname}) from the product banners observed during the scan: {detail}",
+   "impact": "No adverse impact. The CPE inventory records the identifiers used to match this host against published vulnerability data, so that the basis of the version-inferred findings in this report can be audited.",
+   "solution": "No remediation is required. Use the inventory to verify that the products attributed to this host are the ones actually installed, particularly before accepting or dismissing a version-inferred vulnerability finding.",
+   "solution_type": "Mitigation",
+   "affected": "All hosts for which a product could be identified from a service banner.",
+   "detection_reliability": "Remote banner check of applications that offer patch level in version. Many proprietary products do so.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0025 (kameki.host.cpe_inventory). The CPE identifiers are the join key between the observed banners and the published vulnerability data, so the accuracy of every version-inferred finding in this report depends on them being right. They are derived from banners, which means a backported vendor patch or an edited banner will produce a CPE that does not reflect the installed build. Publishing the inventory makes that dependency visible and gives the host owner a concrete list to check against the installed software.",
+   "references": [
+    "https://nvd.nist.gov/products/cpe",
+    "https://nmap.org/book/vscan.html"
+   ],
+   "source_files": [
+    "service-cves.txt"
+   ],
+   "detection_logic": "From service-cves.txt, for each host take the per-host line /^Service Info: (.*)$/ and extract every CPE token with /(cpe:\\/[aoh]:[^;,\\s]+)/g. Emit ONE finding per live host that yielded at least one CPE token, with the port column set to 'general/tcp' and {detail} set to the distinct tokens joined with '|' in the order observed (e.g. 'cpe:/o:microsoft:windows'). Do not emit for hosts with no CPE token. Resolve {hostname} in this order: the NetBIOS name from the auth-status.txt line for that IP, matched with /^SMB\\s+<ip>\\s+445\\s+(\\S+)\\s/; else the hostname on the service-cves.txt 'Nmap scan report for <name> (<ip>)' line; else the literal 'no reverse name'. The fallback is load-bearing: service-cves.txt names 153 of 295 the first scope hosts and 0 of 95 the second scope hosts, so in the second scope the NetBIOS name is the only source and hosts absent from auth-status.txt render 'no reverse name'. Expected volume: 254 rows in the first scope, 50 in the second scope."
+  },
+  {
+   "id": "kameki-smb-domain-workgroup-detection",
+   "name": "SMB Domain / Workgroup Membership Reporting",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine records the NetBIOS computer name and the domain or workgroup a host reports during the SMB session setup exchange. That information is returned before authentication completes. It is reported for informational purposes and no CVSS score is assigned.",
+   "detection_result_tpl": "Detected SMB computer name: {hostname}. Domain or workgroup: {detail}.",
+   "impact": "An unauthenticated client learns the host's computer name and the Active Directory domain or workgroup it belongs to. An attacker may use that to map the domain structure and to construct valid account name formats for credential attacks.",
+   "solution": "No direct remediation is available, since the information is returned by the SMB protocol itself. Restrict SMB to the networks that require it so that the disclosure is limited to clients that have a reason to reach the service.",
+   "solution_type": "Mitigation",
+   "affected": "Microsoft Windows hosts and Samba servers responding to SMB session setup on TCP 445.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0026 (kameki.host.smb_domain_reporting). Domain membership returned before authentication is the starting point of most internal credential attacks, because it tells an attacker which directory to target and which account name format the host will accept. It also identifies which hosts sit outside the main domain, and those are frequently the ones excluded from central patching and logging. More than one domain appears across these scopes, so the boundary between them is worth confirming against the intended trust model.",
+   "references": [
+    "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/",
+    "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/best-practices-for-securing-active-directory"
+   ],
+   "source_files": [
+    "auth-status.txt",
+    "service-cves.txt"
+   ],
+   "detection_logic": "Read auth-status.txt and match /^SMB\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+)\\s+445\\s+(\\S+)\\s+\\[\\*\\].*?\\(name:([^)]*)\\)\\s*\\(domain:([^)]*)\\)/ -- group 1 = IP, group 2 = the NetBIOS name column, group 3 = name, group 4 = domain. Emit ONE finding per IP that matches, with the port column set to '445/tcp', {hostname} = group 3 (fall back to group 2) and {detail} = group 4. Where the same IP also carries a workgroup in its service-cves.txt port-445 version column, matched with /\\(workgroup: ([^)]+)\\)/, append ' (SMB banner reports workgroup: <value>)' to {detail}. Expected volume: 242 rows in the first scope, 60 in the second scope."
+  },
+  {
+   "id": "kameki-smb-dialect-detection",
+   "name": "SMB Remote Version (Dialect) Detection",
+   "category": "informational",
+   "severity": "LOW",
+   "cvss_v2_score": 0.0,
+   "cvss_v2_vector": "AV:N/AC:L/Au:N/C:N/I:N/A:N",
+   "cvss_v3_score": 0.0,
+   "cvss_v3_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+   "cve": "NOCVE",
+   "cwe": "",
+   "summary": "This routine negotiates an SMB session with the remote host and records which protocol dialects the service is prepared to accept. The dialect list is returned before authentication. It is reported here for informational purposes as an inventory of the SMB protocol surface and no CVSS score is assigned; where an obsolete dialect is offered, the associated risk is reported as a separate finding.",
+   "detection_result_tpl": "The remote SMB service accepts the following dialects: {detail}",
+   "impact": "The dialect list tells an unauthenticated client which generation of the SMB protocol the host will speak, which indicates both the age of the platform and whether the session can be negotiated down to a dialect with weaker protections.",
+   "solution": "No remediation is required for this informational entry. Use the dialect inventory to confirm that hosts still offering the obsolete SMBv1 dialect are on the remediation plan, and keep modern hosts negotiating SMB 3.x.",
+   "solution_type": "Mitigation",
+   "affected": "Microsoft Windows hosts and Samba servers responding to SMB dialect negotiation on TCP 445.",
+   "detection_reliability": "Remote active check (protocol negotiation / unauthenticated request) where the response is evaluated directly.",
+   "insight": "kameKi detection ID KAMEKI-INFO-0027 (kameki.protocol.smb_dialect_inventory). Recording the dialect list per host separates the inventory question, which generation of SMB does this host speak, from the risk question, which is reported separately. The distinction matters in practice because a host may offer SMB 3.1.1 to modern clients and still accept SMBv1 from an old one, and only the dialect list makes that visible. Hosts whose port 445 is filtered return no dialect list at all and are excluded from this entry rather than being recorded as negotiating nothing.",
+   "references": [
+    "https://learn.microsoft.com/en-us/windows-server/storage/file-server/file-server-smb-overview",
+    "https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3"
+   ],
+   "source_files": [
+    "smb-security.txt"
+   ],
+   "detection_logic": "Parse smb-security.txt as nmap normal output. Track the current host with /^Nmap scan report for (?:(\\S+) \\((\\d+\\.\\d+\\.\\d+\\.\\d+)\\)|(\\d+\\.\\d+\\.\\d+\\.\\d+))\\s*$/. Within a host block, when a line matches /^\\|\\s+smb-protocols:\\s*$/, read the following lines while they match /^\\|[_ ]?\\s+(\\S.*?)\\s*$/, discarding the literal value 'dialects:' and collecting the rest; STOP immediately after consuming the first line that starts with '|_', because that underscore marks the final line of the smb-protocols script block -- without that stop condition the parse runs on into the following smb2-security-mode block. Collected values are 'NT LM 0.12 (SMBv1) [dangerous, but default]', '2.0.2', '2.1', '3.0', '3.0.2', '3.1.1'. Emit ONE finding per host that produced at least one dialect, with the port column set to '445/tcp' and {detail} set to the dialect values joined with ', '. Hosts whose port 445 line reads 'filtered' produce no smb-protocols block and are skipped. Expected volume: exactly 242 rows in the first scope, 60 in the second scope."
+  }
+ ]
+}

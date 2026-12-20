@@ -10,6 +10,7 @@
 #    doctor             diagnose what is missing or broken, including auth
 #    preflight          test credential formats safely against one host
 #    run                run the assessment (default)
+#    report             build the four client deliverables from evidence
 #    cleanup            shred credentials and remove artifacts
 #
 #  Needs nmap, nxc, python3 and jq. No server, no daemon, no feed sync.
@@ -20,6 +21,9 @@
 #  authentication depth.
 #
 #  Typical first use:
+#    ORG='Acme Bank' sudo ./kameki.sh run   # scan, then the four files
+#    ./kameki.sh report --raw kameki-raw-2026-01-02 --org 'Acme Bank'
+#
 #    ./kameki.sh install                   # at the office, with internet
 #    ./kameki.sh bundle                    # build the portable bundle
 #    # carry bundle to client, then on their machine:
@@ -57,6 +61,16 @@ T0=$(date +%s)
 
 # ---- tunables -------------------------------------------------------
 PROFILE="${PROFILE:-standard}"
+# The client's name, which goes on the cover of the four deliverables. With
+# none, the run still produces its own report and evidence and says how to
+# build the deliverables afterwards.
+ORG="${ORG:-}"
+LABEL="${LABEL:-}"
+REPORT="${REPORT:-1}"
+# The raw evidence is removed once the deliverables that cite it exist. Set
+# this to keep it: the citations in those files point at it, and a PCI
+# assessor may ask to see it.
+KEEP_EVIDENCE="${KEEP_EVIDENCE:-0}"
 JOBS="${JOBS:-16}"
 NXC_THREADS="${NXC_THREADS:-32}"
 NMAP_RATE="${NMAP_RATE:-2000}"
@@ -742,6 +756,27 @@ cmd_install(){
     pip3 install --break-system-packages wesng >/dev/null 2>&1 || warn "wesng install failed"
   su "${SUDO_USER:-root}" -c "pipx ensurepath" >/dev/null 2>&1 || true
 
+  # The report generator's libraries. Unlike netexec these are imported by a
+  # script in this repository rather than run as a command, so pipx is not
+  # suitable: they have to be importable by the system python3.
+  #
+  # Pillow is not optional despite only being used for the logo -- reportlab
+  # hands it any PNG with an alpha channel, so a branded cover fails without
+  # it. Wheels exist for the common architectures; where they do not, this
+  # reports the failure and the scan still works, only without the four
+  # client files.
+  info "installing report libraries"
+  if ! pip3 install --break-system-packages --quiet reportlab openpyxl Pillow \
+       >/dev/null 2>&1; then
+    if ! pip3 install --quiet reportlab openpyxl Pillow >/dev/null 2>&1; then
+      warn "reportlab, openpyxl or Pillow failed to install"
+      dim "the scan is unaffected; the four client deliverables will be"
+      dim "skipped until these are present. Retry with:"
+      dim "  pip3 install reportlab openpyxl Pillow"
+      DEGRADED=1
+    fi
+  fi
+
   if ! have nuclei; then
     info "installing nuclei $NUCLEI_VER"
     local T; T=$(mktemp -d)
@@ -851,6 +886,26 @@ cmd_doctor(){
   for t in testssl.sh onesixtyone; do
     have "$t" && printf "    %-14s ok\n" "$t" || printf "    %-14s ${YEL}absent (optional)${RST}\n" "$t"
   done
+  echo
+  echo "  deliverables"
+  if [ ! -f "$REPORT_DIR/generate.py" ]; then
+    printf "    %-14s ${YEL}report/ not found beside kameki.sh${RST}\n" "generator"
+  else
+    printf "    %-14s ok\n" "generator"
+    local _m
+    for _m in reportlab openpyxl PIL; do
+      if python3 -c "import $_m" >/dev/null 2>&1; then
+        printf "    %-14s ok\n" "$_m"
+      else
+        printf "    %-14s ${YEL}absent, four-file output disabled${RST}\n" "$_m"
+      fi
+    done
+    if [ -n "${KAMEKI_BRANDING:-}" ] && [ -f "${KAMEKI_BRANDING}" ]; then
+      printf "    %-14s ok (%s)\n" "branding" "$KAMEKI_BRANDING"
+    else
+      printf "    %-14s ${YEL}unset, reports carry no firm identity${RST}\n" "branding"
+    fi
+  fi
   echo
   echo "  data"
   { [ -f definitions.zip ] || [ -f "$HOME/definitions.zip" ]; } && printf "    %-14s ok\n" "wes defs" || printf "    %-14s ${YEL}run: wes --update${RST}\n" "wes defs"
@@ -1138,6 +1193,134 @@ cmd_update(){
 # =====================================================================
 #  usage
 # =====================================================================
+# =====================================================================
+#  Deliverables
+#
+#  kameKi's own report is a working document: it exists to be argued with,
+#  and it names the evidence file behind every number. What a client receives
+#  is a different artefact, and producing it by hand from the markdown was
+#  how the two used to drift apart.
+#
+#  report/ turns the evidence directory into the four files an external
+#  assessment delivers. It needs Python with reportlab, openpyxl and Pillow,
+#  which `kameki.sh install` provides; without them this stage is skipped and
+#  says so, rather than failing a scan that already succeeded.
+# =====================================================================
+# Resolved the same way kameki_msrc.py is: follow symlinks, so an install
+# that put kameki.sh on PATH still finds the modules beside the real file.
+kameki_self_dir(){
+  local self d
+  self="${BASH_SOURCE[0]:-$0}"
+  while [ -L "$self" ]; do
+    d=$(dirname -- "$self"); self=$(readlink -- "$self")
+    case "$self" in /*) ;; *) self="$d/$self" ;; esac
+  done
+  CDPATH= cd -- "$(dirname -- "$self")" 2>/dev/null && pwd -P
+}
+REPORT_DIR="$(kameki_self_dir)/report"
+[ -d "$REPORT_DIR" ] || for _c in /opt/kameki/report /usr/local/lib/kameki/report; do
+  [ -d "$_c" ] && { REPORT_DIR="$_c"; break; }
+done
+
+report_deps_ok(){
+  [ -f "$REPORT_DIR/generate.py" ] || return 1
+  python3 - <<'PYEOF' >/dev/null 2>&1
+import importlib.util as u, sys
+sys.exit(0 if all(u.find_spec(m) for m in ('reportlab', 'openpyxl', 'PIL')) else 1)
+PYEOF
+}
+
+report_missing_note(){
+  if [ ! -f "$REPORT_DIR/generate.py" ]; then
+    dim "report/ is not present beside kameki.sh, so no deliverables were built"
+  else
+    warn "python reportlab, openpyxl or Pillow is missing, so the four"
+    dim "deliverables were not built. The evidence and the markdown report"
+    dim "are complete; install the libraries and run:"
+    dim "  $0 report --raw $RAW --org '<Client>'"
+    dim "or install them with:  sudo $0 install"
+  fi
+}
+
+# Build the four deliverables from an evidence directory.
+#   $1 evidence dir   $2 output dir   $3 org   $4 label   $5 targets file
+build_deliverables(){
+  local raw="$1" out="$2" org="$3" label="$4" targets="$5"
+  local scope stamp
+  scope="$(basename "$out")"
+  stamp="$(date +%Y-%m-%dT%H-%M-%S)"
+  mkdir -p "$out"
+
+  # generate.py expects <root>/<scope>/<raw-name>/ and targets-<scope>.txt
+  # beside the knowledge base, so a staging tree is built rather than
+  # teaching it a second layout.
+  local stage; stage="$(mktemp -d)"
+  mkdir -p "$stage/$scope"
+
+  # The adapter is not optional and it is not only a format shim. It is where
+  # the engagement password is removed, and it derives files the generator
+  # reads but kameKi does not write -- auth-status.txt above all, which is how
+  # hosts get their names. Skipping it produced a report with no hostnames and
+  # a quarter of the findings, built straight from evidence that still held
+  # the credential in cleartext on every line.
+  if [ -f "$REPORT_DIR/adapt_kameki_schema.py" ]; then
+    local secret_arg=()
+    [ -s "$PASS_FILE" ] && secret_arg=(--secret "$PASS_FILE")
+    python3 "$REPORT_DIR/adapt_kameki_schema.py" "$raw" \
+            "$stage/$scope/$(basename "$raw")" "${secret_arg[@]}" \
+            2>&1 | sed 's/^/    /'
+    if [ ! -d "$stage/$scope/$(basename "$raw")" ]; then
+      err "the evidence adapter produced nothing; refusing to build a report"
+      dim "from unredacted evidence"
+      rm -rf "$stage"; return 1
+    fi
+  else
+    err "report/adapt_kameki_schema.py is missing"
+    dim "it performs the credential redaction, so the report is not built"
+    rm -rf "$stage"; return 1
+  fi
+  [ -f "$targets" ] && cp "$targets" "$REPORT_DIR/targets-$scope.txt"
+
+  ( cd "$REPORT_DIR" && python3 generate.py "$scope" \
+      --root "$stage" --kb ./kb --out "$out" --stamp "$stamp" \
+      --raw "$(basename "$raw")" --org "$org" \
+      ${label:+--label "$label"} ) 2>&1 | sed 's/^/    /'
+  local rc=${PIPESTATUS[0]}
+  rm -rf "$stage"; rm -f "$REPORT_DIR/targets-$scope.txt"
+  return "$rc"
+}
+
+cmd_report(){
+  local raw="" out="" org="" label="" targets="targets.txt"
+  PASS_FILE="${PASS_FILE:-pass.txt}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --raw)     raw="$2"; shift 2 ;;
+      --out)     out="$2"; shift 2 ;;
+      --org)     org="$2"; shift 2 ;;
+      --label)   label="$2"; shift 2 ;;
+      --targets) targets="$2"; shift 2 ;;
+      --secret)  PASS_FILE="$2"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  # With no --raw, use the newest evidence directory here.
+  [ -z "$raw" ] && raw=$(ls -1d kameki-raw-* 2>/dev/null | sort | tail -1)
+  [ -n "$raw" ] && [ -d "$raw" ] || {
+    err "no evidence directory found"
+    dim "pass one:  $0 report --raw kameki-raw-<date> --org '<Client>'"
+    exit 1; }
+  [ -n "$org" ] || { err "--org is required: it names the client on the cover"; exit 1; }
+  [ -n "$out" ] || out="${org// /-}-deliverables"
+
+  step "Deliverables"
+  report_deps_ok || { report_missing_note; exit 1; }
+  build_deliverables "$raw" "$out" "$org" "$label" "$targets" || {
+    err "the deliverables could not be built"; exit 1; }
+  info "four files written to $out/"
+  exit 0
+}
+
 cmd_usage(){
   sed -n '2,${ /^[^#]/q; p; }' "$0" | sed 's/^#//;s/^ //'
   exit 0
@@ -1153,6 +1336,7 @@ case "$SUB" in
   bundle)    shift; cmd_bundle "$@"; exit $? ;;
   doctor)    shift; cmd_doctor "$@"; exit $? ;;
   preflight) shift; cmd_preflight "$@"; exit $? ;;
+  report)    shift; cmd_report "$@" ;;
   cleanup)   shift; cmd_cleanup "$@"; exit $? ;;
   -h|--help|help) cmd_usage ;;
   run)       shift ;;
@@ -2766,10 +2950,57 @@ N=1
 echo
 } > "$MD"
 
+# =====================================================================
+#  Deliverables, and what happens to the evidence
+# =====================================================================
+DELIVERABLES=""
+if [ "${REPORT:-1}" -eq 1 ] && [ -n "${ORG:-}" ]; then
+  step "Deliverables"
+  if report_deps_ok; then
+    DELIVERABLES="${ORG// /-}-deliverables-${DATE}"
+    if build_deliverables "$RAW" "$DELIVERABLES" "$ORG" "${LABEL:-}" targets.txt; then
+      info "four files written to $DELIVERABLES/"
+    else
+      warn "the deliverables could not be built; the evidence is intact"
+      DELIVERABLES=""
+    fi
+  else
+    report_missing_note
+  fi
+elif [ "${REPORT:-1}" -eq 1 ]; then
+  step "Deliverables"
+  dim "set ORG to the client name to build the four client files, e.g."
+  dim "  sudo ORG='Acme Bank' $0 run"
+  dim "or build them later:  $0 report --raw $RAW --org 'Acme Bank'"
+fi
+
+# The evidence is removed only when the deliverables that replace it were
+# actually produced. Deleting it after a failed build would leave nothing at
+# all, and deleting it when no report was requested would throw away the only
+# output the run made.
+#
+# Note what this costs: every finding in those four files names the evidence
+# file behind it, and those citations no longer resolve. PCI DSS expects scan
+# records to be retained, and an assessor asking to see the raw output cannot
+# be answered. KEEP_EVIDENCE=1 retains it.
+if [ -n "$DELIVERABLES" ] && [ "${KEEP_EVIDENCE:-0}" -eq 0 ]; then
+  rm -rf "${RAW:?}" "${MD:?}"
+  EVIDENCE_NOTE="removed (KEEP_EVIDENCE=1 to retain)"
+else
+  EVIDENCE_NOTE="$RAW/"
+fi
+
 echo
 info "complete in ${MINS} minutes"
-echo "    report   $MD"
-echo "    evidence $RAW/"
+if [ -n "$DELIVERABLES" ]; then
+  echo "    deliverables $DELIVERABLES/"
+  [ "${KEEP_EVIDENCE:-0}" -eq 0 ] && \
+    echo "    ${YEL}evidence${RST}     $EVIDENCE_NOTE"
+  [ "${KEEP_EVIDENCE:-0}" -eq 1 ] && echo "    evidence     $RAW/"
+else
+  echo "    report   $MD"
+  echo "    evidence $RAW/"
+fi
 echo
 echo "    coverage  live $LIVE/$NTARGETS   smb-auth $AUTH_OK (${APCT}%)$([ "$RUN_SA" -eq 1 ] && echo "   patch-data $SYSOK")"
 echo "    findings  cve $ALL_CVES   ${RED}kev $KEV_HITS${RST}   exploitable $(cfg_cell "$MOD_VULN" "$([ "$MOD_NOTRUN" -lt "$MOD_TOTAL" ] && echo assessed || echo bannered)")   web $((NC+NH+NM))   tls $TLS_ISSUES"
