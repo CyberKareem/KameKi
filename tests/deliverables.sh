@@ -16,6 +16,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 PASS=0; FAIL=0
+T_KB=$(mktemp); trap 'rm -f "$T_KB"' EXIT
 ok(){ PASS=$((PASS+1)); printf '  PASS  %-52s %s\n' "$1" "${2:-}"; }
 no(){ FAIL=$((FAIL+1)); printf '  FAIL  %-52s expected %s, got %s\n' "$1" "$2" "$3"; }
 eq(){ [ "$2" = "$3" ] && ok "$1" "$3" || no "$1" "$2" "$3"; }
@@ -25,7 +26,15 @@ echo "the generator ships with the scanner"
 for f in report/generate.py report/adapt_kameki_schema.py report/branding.py; do
   [ -f "$f" ] && ok "$f present" || no "$f present" exists missing
 done
-eq "knowledge base entries" 9 "$(ls -1 report/kb/*.json 2>/dev/null | wc -l | tr -d ' ')"
+# Counting the files caught nothing useful and broke every time one was added.
+# What matters is that each one parses, carries entries, and that every entry
+# has the whole key set -- a truncated knowledge base silently drops findings.
+if python3 tests/kb-shape.py > "$T_KB" 2>&1; then
+  ok "every knowledge base entry is complete" "$(cat "$T_KB") entries"
+else
+  no "every knowledge base entry is complete" sound broken
+  cat "$T_KB"
+fi
 
 echo
 echo "no client data ships in it"

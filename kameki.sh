@@ -1282,9 +1282,18 @@ build_deliverables(){
   # the credential in cleartext on every line.
   if [ -f "$REPORT_DIR/adapt_kameki_schema.py" ]; then
     local secret_arg=()
-    [ -s "$PASS_FILE" ] && secret_arg=(--secret "$PASS_FILE")
+    # Defaulted rather than assumed: cmd_run and cmd_report both set PASS_FILE,
+    # cmd_external sets its own, and under set -u a caller that sets neither
+    # made this an unbound-variable abort AFTER a completed assessment -- the
+    # worst place to lose a run.
+    [ -n "${PASS_FILE:-}" ] && [ -s "${PASS_FILE}" ] && secret_arg=(--secret "$PASS_FILE")
+    # ${a[@]+"${a[@]}"} rather than "${a[@]}": expanding an EMPTY array with
+    # the plain form is an unbound-variable error under set -u in bash 3.2,
+    # which is what macOS ships. The build failed there for anyone without a
+    # password file, and refused with "the adapter produced nothing" -- a
+    # message about redaction for what was a shell portability fault.
     python3 "$REPORT_DIR/adapt_kameki_schema.py" "$raw" \
-            "$stage/$scope/$(basename "$raw")" "${secret_arg[@]}" \
+            "$stage/$scope/$(basename "$raw")" ${secret_arg[@]+"${secret_arg[@]}"} \
             2>&1 | sed 's/^/    /'
     if [ ! -d "$stage/$scope/$(basename "$raw")" ]; then
       err "the evidence adapter produced nothing; refusing to build a report"
@@ -1355,6 +1364,16 @@ case "$SUB" in
   doctor)    shift; cmd_doctor "$@"; exit $? ;;
   preflight) shift; cmd_preflight "$@"; exit $? ;;
   report)    shift; cmd_report "$@" ;;
+  external)  shift
+             # External assessment lives in lib/ because kameki.sh is already at
+             # the size where another ten stages would make it unreadable.
+             for _l in external external-assess; do
+               _p="$(kameki_self_dir)/lib/$_l.sh"
+               [ -f "$_p" ] || { err "missing $_p"; exit 1; }
+               # shellcheck source=/dev/null
+               . "$_p"
+             done
+             cmd_external "$@" ;;
   cleanup)   shift; cmd_cleanup "$@"; exit $? ;;
   -h|--help|help) cmd_usage ;;
   run)       shift ;;

@@ -49,6 +49,11 @@ run "bundle archive"            bash tests/bundle-archive.sh
 run "win_facts registry read"   bash tests/win-facts.sh
 run "MSRC patch engine"         python3 tests/msrc.py
 run "protocol targets"          bash tests/protocol-targets.sh
+run "external scope gate"       bash tests/external-scope.sh
+run "estate identifiers"        python3 tests/identifiers.py
+run "knowledge base shape"      python3 tests/kb-shape.py
+run "external detectors"        python3 tests/external-detect.py
+run "external tool invocations"  python3 tests/external-tools.py
 
 printf '\n════════════════════════════════════════════════════════\n'
 if [ "$FAIL" -eq 0 ]; then

@@ -11,12 +11,32 @@ import kameki_parse as K
 
 def _load_rule_modules():
     mods = []
-    for name in ('kameki_rules_cleartext', 'kameki_rules_eol'):
+    for name in ('kameki_rules_cleartext', 'kameki_rules_eol',
+                 'kameki_rules_external'):
         try:
             mods.append(__import__(name))
         except ImportError:
             pass
     return mods
+
+
+def _detect_args(mod, raw_dir):
+    """Pass raw_dir only to a module that asks for it.
+
+    The internal rule modules work from the parsed structures alone. The
+    external one reads evidence the parsers do not cover -- the HTTP surface,
+    the TLS transcripts, the content hits and, above all, check-state.txt, which
+    is the only record of which checks finished and which a control cut short.
+    Rather than widen the contract for every module, the keyword is passed to
+    the modules whose signature accepts it.
+    """
+    try:
+        import inspect
+        if 'raw_dir' in inspect.signature(mod.detect).parameters:
+            return {'raw_dir': raw_dir}
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return {}
 
 
 NMAP_TS = re.compile(r'# Nmap [\d.]+ scan initiated (.+?) as:')
@@ -77,7 +97,13 @@ INVENTORY_IDS = {
 
 
 def is_inventory(f):
-    return (f.get('kb_id') or f.get('id')) in INVENTORY_IDS
+    # By declared nature first, by name second. is_coverage() has always keyed
+    # on category, and keying inventory only on a hardcoded id set meant a new
+    # knowledge-base entry had to be registered in two places or it silently
+    # entered the finding count -- which is how an attack-surface row becomes a
+    # reported weakness.
+    return ((f.get('category') or '') == 'inventory'
+            or (f.get('kb_id') or f.get('id')) in INVENTORY_IDS)
 
 
 def is_coverage(f):
@@ -281,7 +307,7 @@ def build(scope_dir, raw_dir, supplied_targets, kb, aliases, fallbacks,
         for mod in rule_modules:
             for rec in mod.detect(svc, banners, nuclei, smbsec,
                                   os.path.basename(scope_dir.rstrip('/')),
-                                  today):
+                                  today, **_detect_args(mod, raw_dir)):
                 f = D.make_finding(rec, hostname_of, os_of)
                 f['_rule_module'] = mod
                 findings.append(f)

@@ -318,6 +318,22 @@ _CAPS_WORDS = {
     'EVIDENCE', 'EXCLUDED', 'HAPPENED', 'IMPORTANT', 'INTEGRITY',
     'MANDATORY', 'PRIORITY', 'PROVENANCE', 'QUESTIONING', 'REJECTED',
     'SEVERITY', 'TRIGGERS', 'POSTGRESQL',
+    # Added when the external knowledge base failed the build on them.
+    # That is the mechanism working: the list grows loudly rather than
+    # the scrubber quietly deleting a correct sentence.
+    'CONFIRMED',
+    'CRITICAL',
+    'EXPOSURE',
+    'EXTERNAL',
+    'FALLBACK',
+    'INTERNALLY',
+    'MATERIAL',
+    'MATERIALITY',
+    'POSITIVES',
+    'REACHABILITY',
+    'STATEMENT',
+    'ASSESSED',
+    'COEXISTENCE',
 }
 
 

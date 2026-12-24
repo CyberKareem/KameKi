@@ -90,6 +90,7 @@ SKIP_EXT = ('.ttf', '.otf', '.woff', '.woff2', '.png', '.jpg', '.jpeg',
 # loud and takes a minute to check.
 VOCABULARY = set("""
 ASCII ENCODED DELETES DISCIPLINE DISCREPANCIES RECONCILED REDACTION VIOLATION
+ECDSA Mid-Assessment SATISFIED
 PRE-WINDOWS DFSNM SMBV2 SMBV3 SMB-only OpenSSH-style CAS01
 Build-Level Canvas-level CVE-keyed CVSS-scorable Human-readable Left-aligned
 Low-severity Per-run Positive-evidence Scope-wide

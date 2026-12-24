@@ -389,6 +389,60 @@ recording where the assessment could not reach, are rolled up in their own
 tables instead. On one engagement that was 42 findings inside 659 rows, and
 reporting all 659 buried a High under hundreds of "a port answered".
 
+## External assessment
+
+```bash
+ORG='Acme Bank' ./kameki.sh external --scope scope.txt --authorization ENG-2026-114
+```
+
+`scope.txt` holds domains, hostnames, addresses or networks, one per line. The
+run ends with the same four files a credentialed internal run produces.
+
+**A domain in scope does not put its addresses in scope.** A published name
+routinely resolves to a CDN edge, a SaaS tenant or a shared host the client
+neither owns nor can authorise, so Stage E1 is a gate: an address is probed only
+where you declared it, as a literal host or inside a declared network. Everything
+resolving outside that is recorded in `third-party.txt` with a reason and
+appears in the report as a coverage statement, never as a host that was checked
+and found clean. The gate fails closed on anything it cannot parse.
+
+**Comprehensive by default.** Full port range, the whole nuclei template set,
+content discovery and screenshots. That makes being blocked part way the normal
+case rather than the exception, so every stage carries a canary — a URL that
+answered 200 before it began, rechecked after — and `check-state.txt` records per
+asset whether each check ended done, blocked, rate-limited or timed out. Nothing
+can report "no administrative path was found" when what happened was "a control
+stopped us after fifty requests". A comprehensive run refuses to start without
+`--authorization`, which is written into the evidence beside the findings.
+`--safe` drops content discovery and the informational templates and needs no
+reference.
+
+| variable | default | |
+| --- | --- | --- |
+| `EXT_PORTS` | `1-65535` | naabu port specification |
+| `EXT_RATE` | `1000` | packets per second |
+| `EXT_HTTP_RATE` | `50` | HTTP requests per second, the knob to turn first when a perimeter starts refusing |
+| `EXT_MAX_ASSETS` | `2000` | ceiling on discovered names; the overflow is reported as a coverage gap, not dropped |
+| `EXT_MAX_INSCOPE` | `1024` | ceiling on addresses probed |
+| `EXT_WORDLIST` | `wordlists/content.txt` | 89 high-signal paths; point it at seclists when the engagement can absorb it |
+| `EXT_CONTENT` | `1` | `0` disables content discovery |
+| `EXT_ORIGIN_PROBE` | `1` | compare each CDN-fronted name's origin against the edge |
+
+Credentials are optional and most external estates expose nothing that accepts
+them. Where SMB, WinRM or SSH answers from the internet and `--user`/`--pass` are
+given, the same NetExec collection runs; `--http-auth` applies a Basic, Bearer or
+NTLM header to the HTTP probes; `--cloud aws:<profile>` runs a read-only posture
+audit through Prowler or ScoutSuite. Credentials accepted from the internet are
+reported as a finding in their own right, whatever the session then showed. Where
+none are supplied, every host answering those protocols is recorded as **not
+assessed** for patch state and configuration — the statement an unauthenticated
+external report most needs to make.
+
+**It is not an ASV scan.** PCI DSS v4.0.1 requirement 11.3.2 external scans must
+be performed by a PCI SSC Approved Scanning Vendor, and nothing here satisfies
+that however good the output. Its use is 11.3.1 internal scanning, your own
+pre-ASV hygiene pass, and input to 11.4 penetration-test scoping.
+
 ### Your identity on them
 
 The layout is kameKi's; the identity is yours. Without configuration the
