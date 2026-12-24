@@ -840,41 +840,19 @@ if __name__ == '__main__':
     sys.path.insert(0, _HERE)
     import kameki_parse as K                                  # noqa: E402
 
-    ROOT = '<evidence root>'
-    RAW = os.path.join(ROOT, '%s', 'kameki-raw-<date>')
-    TODAY = '2026-09-24'
+    import kameki_selftest as S                               # noqa: E402
 
-    # counts asserted by the knowledge base: kb_id -> {scope: (findings, hosts)}
-    EXPECTED = {
-        'jdwp-unauthenticated-debug-port':      {'the first scope': (4, 4),   'the second scope': (0, 0)},
-        'zookeeper-unauthenticated-access':     {'the first scope': (1, 1),   'the second scope': (0, 0)},
-        'snmpv1-default-public-community':      {'the first scope': (0, 0),   'the second scope': (2, 2)},
-        'berkeley-rlogin-rsh-enabled':          {'the first scope': (11, 11), 'the second scope': (0, 0)},
-        'telnet-cleartext-login':               {'the first scope': (10, 10), 'the second scope': (0, 0)},
-        'ftp-cleartext-login':                  {'the first scope': (13, 13), 'the second scope': (2, 2)},
-        'ftp-anonymous-login':                  {'the first scope': (1, 1),   'the second scope': (0, 0)},
-        'rexec-enabled':                        {'the first scope': (3, 3),   'the second scope': (0, 0)},
-        'vnc-unencrypted-remote-control':       {'the first scope': (2, 1),   'the second scope': (0, 0)},
-        'legacy-simple-tcp-services':           {'the first scope': (14, 14), 'the second scope': (0, 0)},
-        'kerberized-r-services-enabled':        {'the first scope': (14, 7),  'the second scope': (0, 0)},
-        'ldap-cleartext-port-exposed':          {'the first scope': (10, 5),  'the second scope': (7, 4)},
-        'x11-server-listening-tcp':             {'the first scope': (2, 2),   'the second scope': (0, 0)},
-        'snmp-tcp-port-exposed':                {'the first scope': (0, 0),   'the second scope': (5, 5)},
-        'printer-raw-and-lpd-services-exposed': {'the first scope': (3, 3),   'the second scope': (2, 2)},
-        'smux-legacy-snmp-multiplexing-exposed': {'the first scope': (24, 24), 'the second scope': (0, 0)},
-        'rpcbind-portmapper-exposed':           {'the first scope': (33, 33), 'the second scope': (8, 8)},
-        'nfs-service-exposed':                  {'the first scope': (4, 4),   'the second scope': (5, 5)},
-        'iscsi-target-exposed':                 {'the first scope': (1, 1),   'the second scope': (7, 6)},
-        'afp-file-sharing-exposed':             {'the first scope': (0, 0),   'the second scope': (2, 2)},
-        'rsync-daemon-exposed':                 {'the first scope': (0, 0),   'the second scope': (1, 1)},
-        'svnserve-exposed':                     {'the first scope': (0, 0),   'the second scope': (1, 1)},
-        'java-rmi-registry-exposed':            {'the first scope': (1, 1),   'the second scope': (0, 0)},
-        'windows-management-services-exposed':  {'the first scope': (243, 243), 'the second scope': (53, 53)},
-    }
+    # Where the evidence is, and the kb_id -> {scope: (findings, hosts)}
+    # counts asserted below, are both one engagement measured on one date.
+    # They load from KAMEKI_EXPECTED; see report/kameki_selftest.py.
+    cfg = S.load('cleartext')
+    RAW = cfg['root']
+    TODAY = cfg['today']
+    EXPECTED = cfg['cleartext']
     ORDER = list(EXPECTED)
 
     ok = True
-    for scope in ('the first scope', 'the second scope'):
+    for scope in cfg['scopes']:
         raw = RAW % scope
         svc = K.parse_service_cves(os.path.join(raw, 'service-cves.txt'))
         ban, _rows = K.parse_nxc(os.path.join(raw, 'auth-status.txt'))

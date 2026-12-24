@@ -66,6 +66,7 @@ PROFILE="${PROFILE:-standard}"
 # build the deliverables afterwards.
 ORG="${ORG:-}"
 LABEL="${LABEL:-}"
+EXPECT="${EXPECT:-}"
 REPORT="${REPORT:-1}"
 # The raw evidence is removed once the deliverables that cite it exist. Set
 # this to keep it: the citations in those files point at it, and a PCI
@@ -1245,10 +1246,26 @@ report_missing_note(){
 # Build the four deliverables from an evidence directory.
 #   $1 evidence dir   $2 output dir   $3 org   $4 label   $5 targets file
 build_deliverables(){
-  local raw="$1" out="$2" org="$3" label="$4" targets="$5"
+  local raw="$1" out="$2" org="$3" label="$4" targets="$5" expect="${6:-}"
   local scope stamp
-  scope="$(basename "$out")"
+  # The scope is an INTERNAL key. It names a staging subdirectory and the
+  # targets file beside the knowledge base, and a client never sees it. It
+  # used to be the basename of the output directory, which put that
+  # directory's name on the client's cover: the default run wrote
+  # AcmeBank-VA-AcmebankDeliverables-Executive-<stamp>.pdf over the sentence
+  # "A vulnerability assessment of Acme Bank's Acmebank Deliverables ran from".
+  # What a client sees is the label and nothing else.
+  scope="engagement"
+  # The engagement label. kameKi scans one scope -- the addresses in
+  # targets.txt -- so the default reads as a whole, and --label (or LABEL=)
+  # replaces it when the engagement had a name of its own.
+  [ -n "$label" ] || label="Infrastructure"
   stamp="$(date +%Y-%m-%dT%H-%M-%S)"
+  # generate.py is run from REPORT_DIR, so a relative --out would resolve
+  # inside the installation instead of where the operator is standing. On a
+  # default run that means the four files land next to the tool, the evidence
+  # that produced them is then deleted, and the path reported back is empty.
+  case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
   mkdir -p "$out"
 
   # generate.py expects <root>/<scope>/<raw-name>/ and targets-<scope>.txt
@@ -1284,14 +1301,14 @@ build_deliverables(){
   ( cd "$REPORT_DIR" && python3 generate.py "$scope" \
       --root "$stage" --kb ./kb --out "$out" --stamp "$stamp" \
       --raw "$(basename "$raw")" --org "$org" \
-      ${label:+--label "$label"} ) 2>&1 | sed 's/^/    /'
+      --label "$label" ${expect:+--expect "$expect"} ) 2>&1 | sed 's/^/    /'
   local rc=${PIPESTATUS[0]}
   rm -rf "$stage"; rm -f "$REPORT_DIR/targets-$scope.txt"
   return "$rc"
 }
 
 cmd_report(){
-  local raw="" out="" org="" label="" targets="targets.txt"
+  local raw="" out="" org="" label="" targets="targets.txt" expect="${EXPECT:-}"
   PASS_FILE="${PASS_FILE:-pass.txt}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1301,6 +1318,7 @@ cmd_report(){
       --label)   label="$2"; shift 2 ;;
       --targets) targets="$2"; shift 2 ;;
       --secret)  PASS_FILE="$2"; shift 2 ;;
+      --expect)  expect="$2"; shift 2 ;;
       *) shift ;;
     esac
   done
@@ -1315,7 +1333,7 @@ cmd_report(){
 
   step "Deliverables"
   report_deps_ok || { report_missing_note; exit 1; }
-  build_deliverables "$raw" "$out" "$org" "$label" "$targets" || {
+  build_deliverables "$raw" "$out" "$org" "$label" "$targets" "$expect" || {
     err "the deliverables could not be built"; exit 1; }
   info "four files written to $out/"
   exit 0
@@ -2236,9 +2254,9 @@ while read -r ip _; do
   [ -z "$ip" ] && continue; s=0
   # Two bugs lived in this block and both inflated the ranking.
   #
-  # 1. The IP was matched unanchored, so 198.51.100.1 scored on every line holding
-  #    198.51.100.10, 198.51.100.12 or 198.51.100.15. Hosts that were never even
-  #    probed picked up points from their neighbours' output.
+  # 1. The IP was matched unanchored, so 198.51.100.1 scored on every line
+  #    holding 198.51.100.10, 198.51.100.12 or 198.51.100.15. Hosts that were
+  #    never even probed picked up points from their neighbours' output.
   # 2. Matching the IP anywhere in null-session.txt scored every SMB-reachable
   #    host, because nxc prints a connection banner for all of them. On one
   #    engagement 21 hosts carried the null-session penalty and 4 permitted a
@@ -2958,7 +2976,8 @@ if [ "${REPORT:-1}" -eq 1 ] && [ -n "${ORG:-}" ]; then
   step "Deliverables"
   if report_deps_ok; then
     DELIVERABLES="${ORG// /-}-deliverables-${DATE}"
-    if build_deliverables "$RAW" "$DELIVERABLES" "$ORG" "${LABEL:-}" targets.txt; then
+    if build_deliverables "$RAW" "$DELIVERABLES" "$ORG" "${LABEL:-}" \
+                           targets.txt "${EXPECT:-}"; then
       info "four files written to $DELIVERABLES/"
     else
       warn "the deliverables could not be built; the evidence is intact"

@@ -83,8 +83,8 @@ cat > "$W/bin/nxc" <<'NXC'
 proto="$1"
 mode=""
 for a in "$@"; do case "$a" in -x) mode=x ;; -X) mode=X ;; esac; done
-pfx="SMB         198.51.100.9      445    WINHOST         "
-[ "$proto" = wmi ] && pfx="WMI         198.51.100.9      135    WINHOST         "
+pfx="SMB         198.51.100.9    445    WINHOST         "
+[ "$proto" = wmi ] && pfx="WMI         198.51.100.9    135    WINHOST         "
 
 say(){ printf '%s%s\n' "$pfx" "$1"; }
 

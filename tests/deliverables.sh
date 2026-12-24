@@ -35,41 +35,79 @@ echo "no client data ships in it"
 # engagement filter fell into. So the check is structural, and an operator
 # who wants the by-name check too can point KAMEKI_PRIOR_CLIENTS at their own
 # list of past engagements.
-# A NetBIOS name is uppercase, hyphenated, and made of neither English words
-# nor protocol vocabulary. Two allowances:
 #
-#   PLACEHOLDER  the names this knowledge base was scrubbed TO, which are
-#                deliberately of the shape <ROLE>-<digits> so both this check
-#                and the runtime engagement filter can recognise them;
-#   KNOWN        identifier schemes and protocol names that share the shape.
+# The file set is EVERY tracked text file, not report/ alone. An earlier
+# version of these checks looked only at report/*.py and report/kb/*.json,
+# and passed on a tree that carried three of one client's live addresses in
+# a comment in kameki.sh and a fourth in a fixture under tests/. A guard
+# scoped to the directory you remember writing client data into certifies
+# the part of the tree nobody was writing it into.
+SCAN_LIST=$(git ls-files 2>/dev/null)
+[ -n "$SCAN_LIST" ] || SCAN_LIST=$(find . -type f -not -path './.git/*' | sed 's|^\./||')
+SCAN_LIST=$(printf '%s\n' "$SCAN_LIST" \
+            | grep -vE '\.(ttf|otf|woff2?|png|jpe?g|gif|ico|pdf|xlsx|zip|gz|tar)$')
+scan(){ printf '%s\n' "$SCAN_LIST" | tr '\n' '\0' | xargs -0 grep -hoE "$1" 2>/dev/null; }
+none(){ [ -z "$2" ] && ok "$1" || no "$1" none "$(printf '%s' "$2" | tr '\n' ' ')"; }
+ok "text files scanned" "$(printf '%s\n' "$SCAN_LIST" | grep -c . | tr -d ' ')"
+
+# Host-shaped names are checked by tests/identifiers.py, which uses the same
+# BARE_ASSET pattern and vocabulary sets the runtime scrubber does, so there is
+# one definition of "this is a machine" rather than two that disagree.
 #
-# Anything else is almost certainly a machine from somebody's estate, which
-# is how eight of them were found after three scrubbing passes had already
-# run.
-PLACEHOLDER='^(HOST|DC|APP|DB|CAS|MBX|SEC|FS|HV|WKS|SRV|WEB|PRN|SCAN|BACKUP|VOICE|PAY|DIR|CAM|SW|DIRSYNC)-[0-9]+-?$'
-# FS-SMB1 is the Windows feature name in Remove-WindowsFeature, not a host.
-KNOWN='^(CVE|CWE|NVD|RFC|CNVD|EDB|MSF|SSV|ADV|MS[0-9]+|MS|KAMEKI|WES|HP|NBT|MIT|CRAM|AES|RID|SAMR|ZOOKEEPER|WEBLOGIC|INTRA|TEST|JSON|SMB|BACKUP)-|^FS-SMB1$'
-WORDS='^(CROSS|DE|DETECTION|DNS|ENDPOINT|ENVIRONMENT|FALSE|FOUR|LEGAL|LOW|NEGATIVE|NON|OPEN|PERMISSION|PORT|PRESENT|RE|RELEASE|SCOPE|SUB|TEMPLATE|THE|TOP|TWO|ZERO|ID)-'
-HOSTISH=$(grep -rhoE '\b[A-Z][A-Z0-9]*-[A-Z0-9]{2,}[A-Z0-9-]*\b' report/kb/*.json 2>/dev/null \
-          | grep -vE "$PLACEHOLDER" | grep -vE "$KNOWN" | grep -vE "$WORDS" | sort -u)
-[ -z "$HOSTISH" ] && ok "no NetBIOS-shaped hostname in the knowledge base" \
-                  || no "no NetBIOS-shaped hostname in the knowledge base" none "$(echo "$HOSTISH" | tr '\n' ' ')"
+# The version that lived here was four bash regexes and it passed on a tree
+# holding fifteen hostnames from three engagements. It required a hyphen, so
+# four names carrying no separator were invisible; it required upper case, so
+# two mixed-case names were; it demanded two characters after the hyphen, so a
+# one-character suffix was; and its allowlist matched three role words as
+# PREFIXES, which allowed through by name the three hostnames that began with
+# them. The names are not repeated here -- a test that lists them is the
+# disclosure it exists to prevent, which is the trap the version before it
+# fell into by listing clients.
+IDOUT=$(mktemp)
+if python3 tests/identifiers.py > "$IDOUT" 2>&1; then
+  ok "no estate identifier in the knowledge base or generator" "$(cat "$IDOUT") files"
+else
+  no "no estate identifier in the knowledge base or generator" none "see below"
+  cat "$IDOUT"
+fi
+rm -f "$IDOUT"
 
 if [ -n "${KAMEKI_PRIOR_CLIENTS:-}" ] && [ -f "${KAMEKI_PRIOR_CLIENTS}" ]; then
   LEAKED=""
   while read -r pat; do
     case "$pat" in ''|'#'*) continue ;; esac
-    grep -rqiF -- "$pat" report/*.py report/kb/*.json 2>/dev/null && LEAKED="$LEAKED $pat"
+    printf '%s\n' "$SCAN_LIST" | tr '\n' '\0' \
+      | xargs -0 grep -lqiF -- "$pat" 2>/dev/null && LEAKED="$LEAKED $pat"
   done < "$KAMEKI_PRIOR_CLIENTS"
-  [ -z "$LEAKED" ] && ok "no prior-engagement identifier in report/" \
-                   || no "no prior-engagement identifier in report/" none "$LEAKED"
+  none "no prior-engagement identifier anywhere in the tree" "$LEAKED"
 else
   ok "prior-engagement check skipped" "set KAMEKI_PRIOR_CLIENTS to enable"
 fi
 
-IPS=$(grep -rhoE '\b(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+\.[0-9]+\b' \
-      report/*.py report/kb/*.json 2>/dev/null | sort -u | wc -l | tr -d ' ')
-eq "no private address in report/" 0 "$IPS"
+# The pattern this replaces was (10|192\.168|172\.(1[6-9]...))\.[0-9]+\.[0-9]+\.[0-9]+,
+# which for its 192.168 and 172.16-31 branches demanded a fifth octet and so
+# matched no address in either range at all. Every example in this repository
+# is scrubbed to the RFC 5737 documentation ranges, so the rule is simply
+# that no private address appears anywhere -- a rule with no exceptions to
+# argue about is the only kind that catches the address you did not expect.
+RFC1918='\b(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3})\b'
+none "no private address anywhere in the tree" "$(scan "$RFC1918" | sort -u)"
+
+# There is deliberately no check for a routable address. A dotted quad
+# cannot be told from a four-component product version by shape, and this
+# knowledge base is full of them -- Oracle 11.2.0.1, WebLogic 12.2.1.3, and
+# the literal PCI DSS requirement number 11.3.1.2 all match an IPv4 pattern
+# exactly. A check whose allowlist has to absorb that noise gets padded until
+# it catches nothing, which is worse than not having it, because it reports
+# PASS. The private-address rule above has no exceptions and the hostname
+# rule catches the identifier that in practice accompanies an address.
+
+# An absolute path into somebody's home directory says whose laptop this was
+# written on, and in one case carried a file-transfer identifier for the
+# client evidence itself. /home/u appears inside a reproduced NetExec crash
+# message and is synthetic.
+none "no operator home directory anywhere in the tree" \
+     "$(scan '(/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+)' | grep -vxE '/home/u' | sort -u)"
 
 # The reconciliation data is per-engagement and loads from outside the repo.
 grep -q "KAMEKI_EXPECTED" report/kameki_model.py \
@@ -125,6 +163,51 @@ grep -q 'KEEP_EVIDENCE' kameki.sh \
 grep -q 'rm -rf "${RAW:?}" "${MD:?}"' kameki.sh \
   && ok "the delete refuses to run on an unset path" \
   || no "the delete refuses to run on an unset path" guarded unguarded
+
+echo
+echo "nothing a client reads comes from a directory name"
+# `--out out` produced AcmeBank-VA-Out-Executive-<stamp>.pdf over the sentence
+# "A vulnerability assessment of Acme Bank's Out ran from", and the default run
+# produced AcmebankDeliverables, because the scope passed to generate.py was
+# the basename of the output directory and the scope becomes the label.
+eq "the output basename is not the label" 0 \
+   "$(grep -cF 'scope="$(basename "$out")"' kameki.sh | tr -d ' ')"
+grep -qF 'scope="engagement"' kameki.sh \
+  && ok "the scope is an internal key" || no "the scope is an internal key" fixed derived
+grep -qF 'label="Infrastructure"' kameki.sh \
+  && ok "a run without --label still has a readable one" \
+  || no "a run without --label still has a readable one" yes no
+# generate.py runs from the installation directory, so a relative --out would
+# write the client's files next to the tool, then the evidence that produced
+# them would be deleted and the reported path would be empty.
+grep -qF 'out="$PWD/$out"' kameki.sh \
+  && ok "a relative output path is anchored where the operator is standing" \
+  || no "a relative output path is anchored where the operator is standing" yes no
+
+echo
+echo "reconciliation says what it did, not that it passed"
+# reconcile() returned only its failure list, so "every assertion passed" and
+# "no expectations are recorded for this key" were both the empty list. The
+# console printed "all parsing assertions passed" either way, and the client
+# README carried a hardcoded "12 reconciliation assertions" -- a document
+# telling a client twelve checks had passed when none had been attempted.
+grep -qF 'ReconcileResult' report/kameki_model.py \
+  && ok "reconcile reports how many assertions ran" \
+  || no "reconcile reports how many assertions ran" yes no
+eq "the assertion count is not hardcoded" 0 \
+   "$(grep -cF 'n_assertions=12' report/generate.py | tr -d ' ')"
+eq "the console no longer claims a pass unconditionally" 0 \
+   "$(grep -cF 'reconciliation: all parsing assertions passed' report/generate.py | tr -d ' ')"
+grep -qF 'NOT RECONCILED' report/generate.py \
+  && ok "an unreconciled build says so" || no "an unreconciled build says so" yes no
+grep -qF '_TRACEABILITY_UNRECONCILED' report/generate.py \
+  && ok "the client README has a separate unreconciled wording" \
+  || no "the client README has a separate unreconciled wording" yes no
+# The key has to be reachable from the command line or it can never be set.
+# -- or grep reads the pattern as its own option.
+grep -qF -- '--expect)  expect=' kameki.sh \
+  && ok "the reconciliation key can be supplied" \
+  || no "the reconciliation key can be supplied" yes no
 
 echo
 echo "a missing library is a skipped report, never a failed scan"

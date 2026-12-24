@@ -27,10 +27,10 @@ mkdir -p "$T/ad" "$T/mods"
 # The LDAP banner NetExec prints on every connection, including ones where the
 # bind failed. Note what it says about signing.
 cat > "$T/ad/ldap-signing.txt" <<'EOF'
-LDAP        10.0.0.20    389   DC01   [*] Windows Server 2022 Build 20348 (name:DC01) (domain:corp.local) (signing:Enforced) (channel binding:No TLS cert)
-LDAP        10.0.0.20    389   DC01   [-] corp.local\svc:[REDACTED]
-LDAP        10.0.0.21    389   DC02   [*] Windows Server 2022 Build 20348 (name:DC02) (domain:corp.local) (signing:Enforced) (channel binding:No TLS cert)
-LDAP        10.0.0.21    389   DC02   [-] corp.local\svc:[REDACTED]
+LDAP        198.51.100.20    389   DC01   [*] Windows Server 2022 Build 20348 (name:DC01) (domain:corp.local) (signing:Enforced) (channel binding:No TLS cert)
+LDAP        198.51.100.20    389   DC01   [-] corp.local\svc:[REDACTED]
+LDAP        198.51.100.21    389   DC02   [*] Windows Server 2022 Build 20348 (name:DC02) (domain:corp.local) (signing:Enforced) (channel binding:No TLS cert)
+LDAP        198.51.100.21    389   DC02   [-] corp.local\svc:[REDACTED]
 Running nxc against 2 targets
 EOF
 
@@ -47,9 +47,9 @@ eq "and the file never held a verdict" bannered "$(nxc_state "$T/ad/ldap-signing
 
 # ldap-checker's real output, so the fix must still find a genuine finding.
 cat > "$T/ad/ldap-signing-real.txt" <<'EOF'
-LDAP        10.0.0.20    389   DC01   [*] Windows Server 2019 Build 17763 (name:DC01) (domain:corp.local) (signing:None) (channel binding:Never)
-LDAP        10.0.0.20    389   DC01   [+] corp.local\svc:[REDACTED]
-LDAP        10.0.0.20    389   DC01   LDAP signing NOT enforced
+LDAP        198.51.100.20    389   DC01   [*] Windows Server 2019 Build 17763 (name:DC01) (domain:corp.local) (signing:None) (channel binding:Never)
+LDAP        198.51.100.20    389   DC01   [+] corp.local\svc:[REDACTED]
+LDAP        198.51.100.20    389   DC01   LDAP signing NOT enforced
 EOF
 REAL=$(grep -v '\[\*\]' "$T/ad/ldap-signing-real.txt" 2>/dev/null \
        | gcntiE 'signing (is )?not (being )?enforced|signing: *not' || echo 0)
@@ -69,8 +69,8 @@ eq "find-delegation is no longer invoked" 0 "$(gcnt -- '-M find-delegation' kame
 echo
 echo "Exploit modules: clear means assessed and clean"
 cat > "$T/mods/zerologon.txt" <<'EOF'
-SMB         10.0.0.20    445   DC01   [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local) (signing:True) (SMBv1:False)
-SMB         10.0.0.20    445   DC01   [-] corp.local\svc:[REDACTED] STATUS_LOGON_FAILURE
+SMB         198.51.100.20    445   DC01   [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local) (signing:True) (SMBv1:False)
+SMB         198.51.100.20    445   DC01   [-] corp.local\svc:[REDACTED] STATUS_LOGON_FAILURE
 Running nxc against 1 targets
 EOF
 eq "no VULNERABLE line, so the count is zero" 0 \
@@ -84,10 +84,10 @@ state_is_measured "$(nxc_state "$T/mods/zerologon.txt")" \
 echo
 echo "End of life: a guess tail is not a fingerprint"
 cat > "$T/services.txt" <<'EOF'
-Nmap scan report for 10.0.0.20
+Nmap scan report for 198.51.100.20
 Running: Microsoft Windows 2022
 Aggressive OS guesses: Microsoft Windows Server 2022 (96%), Microsoft Windows 10 1607 (88%), Microsoft Windows Server 2008 or 2008 Beta 3 (87%), Microsoft Windows Vista Home Premium SP1 (86%)
-Nmap scan report for 10.0.0.30
+Nmap scan report for 198.51.100.30
 Running: Microsoft Windows 2008
 Aggressive OS guesses: Microsoft Windows Server 2008 R2 (97%)
 EOF
@@ -112,13 +112,13 @@ awk -v re="$EOL_RE" '
   }' "$T/services.txt" | sort -u > "$T/eol-os.txt"
 eq "only the genuinely old host survives" 1 \
    "$(awk -F'\t' '{print $1}' "$T/eol-os.txt" | sort -u | grep -c .)"
-eq "and it is the right one" "10.0.0.30" \
+eq "and it is the right one" "198.51.100.30" \
    "$(awk -F'\t' '{print $1}' "$T/eol-os.txt" | sort -u | tr -d '\n')"
 # One host may contribute more than one line of evidence (a committed answer
 # and a high-confidence top guess); the host COUNT above is what gets
 # reported. What matters here is that every line starts with the IP, so the
 # risk score can attribute it.
-ANCHORED=$(gcnt '^10\.0\.0\.30	' "$T/eol-os.txt")
+ANCHORED=$(gcnt '^198\.51\.100\.30	' "$T/eol-os.txt")
 [ "$ANCHORED" -ge 1 ] && ok "every line is keyed by host, so risk scoring matches" "$ANCHORED" \
   || no "every line is keyed by host, so risk scoring matches" ">=1" "$ANCHORED"
 eq "no line lacks a host key" 0 \
@@ -127,11 +127,11 @@ eq "no line lacks a host key" 0 \
 echo
 echo "Authentication: a [+] is not always a logon"
 cat > "$T/auth-smb.txt" <<'EOF'
-SMB         10.0.0.20    445   DC01   [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local)
-SMB         10.0.0.20    445   DC01   [+] corp.local\:
-SMB         10.0.0.30    445   FS01   [+] corp.local\svc:[REDACTED]
-SMB         10.0.0.40    445   APP1   [+] Enumerated users of local groups: Administrators
-SMB         10.0.0.50    445   APP2   [+] WORKGROUP\guest:
+SMB         198.51.100.20    445   DC01   [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local)
+SMB         198.51.100.20    445   DC01   [+] corp.local\:
+SMB         198.51.100.30    445   FS01   [+] corp.local\svc:[REDACTED]
+SMB         198.51.100.40    445   APP1   [+] Enumerated users of local groups: Administrators
+SMB         198.51.100.50    445   APP2   [+] WORKGROUP\guest:
 EOF
 eq "the old parse accepted all four" 4 \
    "$(grep '\[+\]' "$T/auth-smb.txt" | awk '{print $2}' | sort -uV | grep -c .)"
@@ -148,23 +148,23 @@ cat > "$T/parse.awk" <<'EOA'
   }
 EOA
 GOT=$(awk -f "$T/parse.awk" "$T/auth-smb.txt" | sort -uV | tr '\n' ',' | sed 's/,$//')
-eq "a null bind is rejected, a named account kept" "10.0.0.30,10.0.0.50" "$GOT"
+eq "a null bind is rejected, a named account kept" "198.51.100.30,198.51.100.50" "$GOT"
 
 echo
 echo "Risk scoring: score the condition, not the mention"
 cat > "$T/null-session.txt" <<'EOF'
-SMB         10.0.0.20    445   DC01   [*] Windows Server 2022 Build 20348 x64 (name:DC01) (signing:True) (SMBv1:False) (Null Auth:True)
-SMB         10.0.0.30    445   FS01   [*] Windows Server 2022 Build 20348 x64 (name:FS01) (signing:True) (SMBv1:False)
-SMB         10.0.0.3     445   OLD    [*] Windows Server 2022 Build 20348 x64 (name:OLD) (signing:True) (SMBv1:False)
+SMB         198.51.100.20    445   DC01   [*] Windows Server 2022 Build 20348 x64 (name:DC01) (signing:True) (SMBv1:False) (Null Auth:True)
+SMB         198.51.100.30    445   FS01   [*] Windows Server 2022 Build 20348 x64 (name:FS01) (signing:True) (SMBv1:False)
+SMB         198.51.100.3     445   OLD    [*] Windows Server 2022 Build 20348 x64 (name:OLD) (signing:True) (SMBv1:False)
 EOF
 hit(){ local ip="$1" re; re=$(printf '%s' "$ip" | sed 's/\./\\./g')
        gcntE "(^|[[:space:]])${re}[[:space:]].*Null Auth:True" "$T/null-session.txt"; }
-eq "a host that permits a null session scores" 1 "$(hit 10.0.0.20)"
-eq "a host merely present does not" 0 "$(hit 10.0.0.30)"
-# 10.0.0.3 is a prefix of 10.0.0.30: unanchored matching scored it from its
+eq "a host that permits a null session scores" 1 "$(hit 198.51.100.20)"
+eq "a host merely present does not" 0 "$(hit 198.51.100.30)"
+# 198.51.100.3 is a prefix of 198.51.100.30: unanchored matching scored it from its
 # neighbour's line, and on one estate that gave points to hosts never probed.
-eq "an unanchored prefix no longer matches" 0 "$(hit 10.0.0.3)"
-OLDWAY=0; grep -q "10.0.0.3" "$T/null-session.txt" && OLDWAY=1
+eq "an unanchored prefix no longer matches" 0 "$(hit 198.51.100.3)"
+OLDWAY=0; grep -q "198.51.100.3" "$T/null-session.txt" && OLDWAY=1
 eq "the old substring match did fire on it" 1 "$OLDWAY"
 
 printf '\n  %d passed, %d failed\n' "$PASS" "$FAIL"

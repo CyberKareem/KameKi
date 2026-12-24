@@ -111,7 +111,7 @@ esac
 exit 0
 NMAP
   chmod +x "$w/bin/nmap"
-  printf '10.0.0.1 445,139\n10.0.0.2 443\n10.0.0.3 3389\n' > "$w/raw/ports/map.txt"
+  printf '198.51.100.1 445,139\n198.51.100.2 443\n198.51.100.3 3389\n' > "$w/raw/ports/map.txt"
 }
 
 run(){ # $1 scenario [$2 extra env] [$3 "stale" to pre-seed a finished run]
@@ -122,7 +122,7 @@ run(){ # $1 scenario [$2 extra env] [$3 "stale" to pre-seed a finished run]
     # scan that crashed, plus the files it opened and abandoned. is_done needs
     # the marker to exist, so a fresh directory cannot exercise this at all.
     touch "$w/raw/.done-nse"
-    for ip in 10.0.0.1 10.0.0.2 10.0.0.3; do
+    for ip in 198.51.100.1 198.51.100.2 198.51.100.3; do
       printf '# Nmap 7.94 scan initiated Mon as: nmap -sV ...\n' > "$w/raw/nse/$ip.txt"
     done
   fi

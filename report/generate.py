@@ -309,7 +309,12 @@ def run(scope, root, kb_dir, outdir, stamp,
     raw_dir = os.path.join(scope_dir, raw_name)
     targets = K.read_ip_list(os.path.join(
         os.path.dirname(kb_dir), f'targets-{scope}.txt'))
-    M.reconcile(expect or scope, raw_dir, targets)
+    # reconcile() reports how many assertions ran, which is not the same as
+    # none of them failing. With no expectations recorded for this key it runs
+    # none, and the console line and the client README both used to claim a
+    # pass -- and a literal twelve assertions -- in that case too.
+    rec = M.reconcile(expect or scope, raw_dir, targets)
+    n_assertions = rec.assertions
     kb, extras = C.load_kb(kb_dir)
     today = dt.date.today().isoformat()
     # 'the first scope' -> 'the first scope'. Any other scope name is a client engagement
@@ -395,7 +400,9 @@ def run(scope, root, kb_dir, outdir, stamp,
     paths['readme'] = write_readme(
         os.path.join(outdir, 'README.md'), ctx, m,
         {k: os.path.basename(v) for k, v in paths.items()},
-        dt.datetime.now().strftime('%a %b %d %Y %H:%M:%S'), raw_name, org)
+        dt.datetime.now().strftime('%a %b %d %Y %H:%M:%S'), raw_name, org,
+        n_assertions=n_assertions)
+    ctx['n_assertions'] = n_assertions
     return m, ctx, paths
 
 
@@ -421,7 +428,12 @@ def main():
                         raw_name=a.raw, expect=a.expect,
                         org=a.org, label=a.label)
     print(f"=== {a.scope}")
-    print("  reconciliation: all parsing assertions passed")
+    n = ctx['n_assertions']
+    if n:
+        print(f'  reconciliation: {n} parsing assertions passed')
+    else:
+        print(f'  reconciliation: NOT RECONCILED -- no expectations '
+              f'recorded under "{a.expect or a.scope}"')
     print(f"  supplied={m['supplied']} live={m['live']} "
           f"auth_ok={m['auth_ok']} findings={m['total']} "
           f"H={m['high']} M={m['medium']} L={m['low']} "
@@ -485,16 +497,13 @@ scale, which is the same convention the external VA report used.
 {retest_limit}
 ## Traceability
 
-Every finding names its source file in the Evidence field. The generator runs
-{n_assertions} reconciliation assertions against the raw evidence before it
-writes anything, covering host counts, open-port counts, vulners row counts and
-the distinct-CVE set. A parsing regression aborts the build rather than
-producing a wrong report.
+Every finding names its source file in the Evidence field. {traceability}
 """
 
 
 def write_readme(path, ctx, m, names, generated,
-                 raw_name='kameki-raw-<date>', org=ORG):
+                 raw_name='kameki-raw-<date>', org=ORG,
+                 n_assertions=0):
     auth_pct = pct(m['auth_ok'], m['live'])
     if m['auth_ok'] == 0:
         # Why nothing authenticated is only knowable when the credential's own
@@ -638,8 +647,30 @@ def write_readme(path, ctx, m, names, generated,
             distinct_cves=m['distinct_cves'], auth_pct=auth_pct,
             cve_instance_count=m['cve_instance_count'],
             unconfirmed=m['unconfirmed_matches'],
-            coverage_note=note, n_assertions=12))
+            coverage_note=note,
+            # This used to be the literal 12, printed whether or not a single
+            # assertion had run. Reconciliation is keyed per engagement, and
+            # with no key configured reconcile() returns an empty list -- so a
+            # client document was told twelve checks had passed when none had
+            # been attempted. That is the one thing this tool exists to stop:
+            # "not assessed" reading as "assessed, nothing found".
+            traceability=(_TRACEABILITY_RECONCILED % n_assertions
+                          if n_assertions else _TRACEABILITY_UNRECONCILED)))
     return path
+
+
+_TRACEABILITY_RECONCILED = (
+    'The generator ran %d reconciliation assertions against the raw evidence '
+    'before it wrote anything, covering host counts, open-port counts, '
+    'vulners row counts and the distinct-CVE set. A parsing regression aborts '
+    'the build rather than producing a wrong report.')
+
+_TRACEABILITY_UNRECONCILED = (
+    'No reconciliation assertions ran for this build. They compare the '
+    'evidence against counts measured by hand after an earlier run of the '
+    'same scope, and none were recorded for this one, so nothing here was '
+    'checked against a prior expectation. The figures above are what the '
+    'generator measured from the evidence on this run.')
 
 
 if __name__ == '__main__':

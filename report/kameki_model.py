@@ -605,11 +605,20 @@ def _load_expected():
 _load_expected()
 
 
+# How many assertions ran, and which failed. The function used to return the
+# failure list alone, so "every assertion passed" and "no expectations are
+# recorded for this key" were both the empty list -- indistinguishable to the
+# caller, which then told a client that twelve checks had passed when none had
+# been attempted. Reporting the count is the whole point.
+ReconcileResult = collections.namedtuple(
+    'ReconcileResult', 'key assertions failures')
+
+
 def reconcile(scope, raw_dir, supplied, strict=True):
     """Assertions from the parsing specification. Raises on a regression."""
     exp = EXPECTED.get(scope)
     if not exp:
-        return []
+        return ReconcileResult(scope, 0, [])
     live = K.read_ip_list(os.path.join(raw_dir, 'live.txt'))
     nore = K.read_ip_list(os.path.join(raw_dir, 'no-response.txt'))
     svc = K.parse_service_cves(os.path.join(raw_dir, 'service-cves.txt'))
@@ -647,4 +656,4 @@ def reconcile(scope, raw_dir, supplied, strict=True):
     if failures and strict:
         raise AssertionError(
             f'Reconciliation failed for {scope}:\n  ' + '\n  '.join(failures))
-    return failures
+    return ReconcileResult(scope, len(checks), failures)

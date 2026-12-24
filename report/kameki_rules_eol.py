@@ -35,9 +35,6 @@ FAMILY = 'eol-software'
 SCAN_DATE = '2026-09-23'
 
 # Parser self-test values stated by every entry's detection_logic.
-EXPECTED_RECORDS = {'the first scope': 2936, 'the second scope': 773}
-EXPECTED_OS_BANNERS = {'the first scope': 242, 'the second scope': 60}
-
 _KB_CACHE = {}
 
 
@@ -727,42 +724,52 @@ if __name__ == '__main__':
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import kameki_parse as K
+    import kameki_selftest as S
 
-    ROOT = ('<evidence root>/%s'
-            '/kameki-raw-<date>')
-    TODAY = '2026-09-24'
+    # Where the evidence is, the date it was assessed, and the record and
+    # banner totals asserted below are one engagement measured on one date.
+    # They load from KAMEKI_EXPECTED; see report/kameki_selftest.py.
+    cfg = S.load('records', 'os_banners')
+    SCOPES = tuple(cfg['scopes'])
+    TODAY = cfg['today']
+    COL = 12
 
     results = {}
-    for scope in ('the first scope', 'the second scope'):
-        raw = ROOT % scope
+    for scope in SCOPES:
+        raw = cfg['root'] % scope
         svc = K.parse_service_cves(raw + '/service-cves.txt')
         ban, _rows_ = K.parse_nxc(raw + '/auth-status.txt')
         nuc = K.parse_nuclei(raw + '/nuclei.json')
         ssec = K.parse_smb_security(raw + '/smb-security.txt')
 
         nrec = sum(len(h['ports']) for h in svc.values())
-        assert nrec == EXPECTED_RECORDS[scope], (scope, nrec)
-        assert len(ban) == EXPECTED_OS_BANNERS[scope], (scope, len(ban))
+        assert nrec == cfg['records'][scope], (scope, nrec)
+        assert len(ban) == cfg['os_banners'][scope], (scope, len(ban))
 
         results[scope] = detect(svc, ban, nuc, ssec, scope, TODAY)
 
-    print('%-46s %8s %8s' % ('kb_id', 'the first scope', 'the second scope'))
-    print('-' * 64)
-    c1 = Counter(f['kb_id'] for f in results['the first scope'])
-    c2 = Counter(f['kb_id'] for f in results['the second scope'])
-    h1 = {k: len({f['ip'] for f in results['the first scope'] if f['kb_id'] == k}) for k in c1}
-    h2 = {k: len({f['ip'] for f in results['the second scope'] if f['kb_id'] == k}) for k in c2}
+    counts = {s: Counter(f['kb_id'] for f in results[s]) for s in SCOPES}
+    hosts = {s: {k: len({f['ip'] for f in results[s] if f['kb_id'] == k})
+                 for k in counts[s]} for s in SCOPES}
+
+    rule = '-' * (46 + COL * len(SCOPES))
+    print('%-46s%s' % ('kb_id', ''.join('%*s' % (COL, s[:COL - 1])
+                                        for s in SCOPES)))
+    print(rule)
     for kb_id in _ORDER:
-        print('%-46s %8s %8s' % (
-            kb_id,
-            '%d/%dh' % (c1.get(kb_id, 0), h1.get(kb_id, 0)) if c1.get(kb_id) else '0',
-            '%d/%dh' % (c2.get(kb_id, 0), h2.get(kb_id, 0)) if c2.get(kb_id) else '0'))
-    print('-' * 64)
-    print('%-46s %8d %8d' % ('TOTAL findings', len(results['the first scope']),
-                             len(results['the second scope'])))
+        cells = ''
+        for scope in SCOPES:
+            n = counts[scope].get(kb_id, 0)
+            cells += '%*s' % (COL, '%d/%dh' % (n, hosts[scope].get(kb_id, 0))
+                              if n else '0')
+        print('%-46s%s' % (kb_id, cells))
+    print(rule)
+    print('%-46s%s' % ('TOTAL findings',
+                       ''.join('%*d' % (COL, len(results[s]))
+                               for s in SCOPES)))
 
     if '-v' in sys.argv:
-        for scope in ('the first scope', 'the second scope'):
+        for scope in SCOPES:
             print('\n' + '=' * 70 + '\n' + scope)
             for f in results[scope]:
                 print('  [%s] %s:%s/%s %s' % (f['kb_id'], f['ip'], f['port'],

@@ -155,9 +155,9 @@ All in the working directory.
 
 ```bash
 cat > targets.txt << 'EOF'
-10.0.10.20
-10.0.10.21
-10.0.10.22
+198.51.100.20
+198.51.100.21
+198.51.100.22
 EOF
 
 echo 'CORP\svc_scan'  > user.txt
@@ -264,11 +264,12 @@ Environment variables, all optional.
 | `RESUME` | `0` | set to `1` to skip completed stages |
 | `MSRC_MONTHS` | `6` | months of Microsoft patch data to compile |
 | `ORG` | empty | the client name on the deliverable covers. Without it the run produces its own report and evidence and tells you how to build the four files afterwards |
-| `LABEL` | empty | engagement label, e.g. `January 2026` |
+| `LABEL` | `Infrastructure` | the engagement label a client reads, e.g. `January 2026` or `Data Centre`. It is the `<Label>` in every filename below and the words after the client's name on the cover |
 | `REPORT` | `1` | set `0` to skip the deliverables entirely |
 | `KEEP_EVIDENCE` | `0` | set `1` to retain the raw evidence and the markdown report |
 | `KAMEKI_BRANDING` | empty | JSON file with your firm, contact address, logo and colours |
 | `KAMEKI_EXPECTED` | empty | per-engagement reconciliation assertions |
+| `EXPECT` | empty | which key in those assertions this run is. Without it nothing is reconciled, and the deliverables say so rather than claiming a pass |
 | `KAMEKI_PRIOR_CLIENTS` | empty | identifiers of past engagements, so prose written against them is stripped |
 | `MIN_AUTH_PCT` | `1` | floor for credentialed coverage, as a percentage of live hosts. Below it the run fails the coverage gate and exits 3. Set `0` when an unauthenticated sweep is what you actually want |
 
@@ -376,6 +377,11 @@ Build them later from evidence you already have:
 ```bash
 ./kameki.sh report --raw kameki-raw-2026-01-02 --org 'Acme Bank'
 ```
+
+`--org` names the client, `--label` names the engagement and `--out` chooses
+the directory. A relative `--out` is taken from where you are standing, not
+from where kameKi is installed. The output directory's name reaches nothing a
+client sees; only `--label` does.
 
 Counts are **material only**. A finding that describes a weakness is counted;
 an inventory row recording that a port answered, and a coverage statement

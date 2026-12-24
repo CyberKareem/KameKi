@@ -45,12 +45,12 @@ have(){ command -v "$1" >/dev/null 2>&1; }
 . "$HELPERS"
 
 RAW=$(mktemp -d); mkdir -p "$RAW/ports" "$RAW/targets"
-seq 1 36 | sed 's|^|10.0.0.|' > "$RAW/live.txt"
+seq 1 36 | sed 's|^|198.51.100.|' > "$RAW/live.txt"
 cat > "$RAW/ports/map.txt" <<'MAP'
-10.0.0.3 135,139,445,3389,5985
-10.0.0.7 445,1433,3389
-10.0.0.11 22,80
-10.0.0.19 389,445,636,3389,5985
+198.51.100.3 135,139,445,3389,5985
+198.51.100.7 445,1433,3389
+198.51.100.11 22,80
+198.51.100.19 389,445,636,3389,5985
 MAP
 
 echo "a protocol gets only the hosts that answer on its own port"
@@ -60,7 +60,7 @@ t "mssql, 1433"        "$(proto_list mssql 1433)"      1
 t "winrm, 5985 or 5986" "$(proto_list winrm 5985 5986)" 2
 t "rdp, 3389"          "$(proto_list rdp 3389)"        3
 t "ssh, 22"            "$(proto_list ssh 22)"          1
-t "smb membership"     "$(paste -sd, - < "$RAW/targets/smb.txt")" "10.0.0.3,10.0.0.7,10.0.0.19"
+t "smb membership"     "$(paste -sd, - < "$RAW/targets/smb.txt")" "198.51.100.3,198.51.100.7,198.51.100.19"
 t "a port nothing opens" "$(proto_list vnc 5900)"      0
 
 echo
@@ -75,9 +75,9 @@ t "attempts fall by at least 10x" "$([ $(( BEFORE / (AFTER>0?AFTER:1) )) -ge 10 
 echo
 echo "an empty port map must not send every protocol at every live host"
 : > "$RAW/ports/map.txt"
-net_open(){ case "$1:$2" in 10.0.0.5:445|10.0.0.9:445) return 0 ;; *) return 1 ;; esac; }
+net_open(){ case "$1:$2" in 198.51.100.5:445|198.51.100.9:445) return 0 ;; *) return 1 ;; esac; }
 t "falls back to a bounded direct probe" "$(proto_list smb 445 139)" 2
-t "fallback membership" "$(paste -sd, - < "$RAW/targets/smb.txt")" "10.0.0.5,10.0.0.9"
+t "fallback membership" "$(paste -sd, - < "$RAW/targets/smb.txt")" "198.51.100.5,198.51.100.9"
 net_open(){ return 1; }
 t "nothing listening yields nothing"     "$(proto_list smb 445 139)" 0
 

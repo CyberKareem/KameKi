@@ -31,8 +31,8 @@ check(){ # name expected content
 
 echo "nxc_state"
 
-check banner-only bannered 'SMB  10.0.0.1  445  DC01  [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local) (signing:True) (SMBv1:False)
-SMB  10.0.0.1  445  DC01  [-] corp.local\svc:[REDACTED] STATUS_LOGON_FAILURE
+check banner-only bannered 'SMB  198.51.100.1  445  DC01  [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local) (signing:True) (SMBv1:False)
+SMB  198.51.100.1  445  DC01  [-] corp.local\svc:[REDACTED] STATUS_LOGON_FAILURE
 Running nxc against 1 targets
 '
 
@@ -51,14 +51,14 @@ check no-target skipped 'no live host answered on the ldap port, so this protoco
 check no-smb-host skipped 'no SMB host in scope
 '
 
-check real-module-output assessed 'SMB  10.0.0.1  445  DC01  [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local) (signing:True)
-SMB  10.0.0.1  445  DC01  [+] corp.local\svc:[REDACTED]
-SMB  10.0.0.1  445  DC01  Share           Permissions     Remark
-SMB  10.0.0.1  445  DC01  IPC$            READ            Remote IPC
+check real-module-output assessed 'SMB  198.51.100.1  445  DC01  [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local) (signing:True)
+SMB  198.51.100.1  445  DC01  [+] corp.local\svc:[REDACTED]
+SMB  198.51.100.1  445  DC01  Share           Permissions     Remark
+SMB  198.51.100.1  445  DC01  IPC$            READ            Remote IPC
 '
 
-check null-bind-is-output assessed 'SMB  10.0.0.1  445  DC01  [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local) (signing:True) (Null Auth:True)
-SMB  10.0.0.1  445  DC01  [+] corp.local\:
+check null-bind-is-output assessed 'SMB  198.51.100.1  445  DC01  [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:corp.local) (signing:True) (Null Auth:True)
+SMB  198.51.100.1  445  DC01  [+] corp.local\:
 '
 
 check empty-file bannered ''
@@ -69,7 +69,7 @@ got=$(nxc_state "$T/does-not-exist.txt")
 # A crash must win over everything else in the file: NetExec prints the banner
 # for hosts it reached before the invocation was rejected, and a file that
 # contains both has still not produced a verdict.
-check crash-beats-banner crashed 'SMB  10.0.0.1  445  DC01  [*] Windows Server 2022 Build 20348 x64 (name:DC01)
+check crash-beats-banner crashed 'SMB  198.51.100.1  445  DC01  [*] Windows Server 2022 Build 20348 x64 (name:DC01)
 usage: nxc [-M MODULE]
 nxc: error: argument -M/--module: invalid choice: '"'"'gone'"'"'
 '
