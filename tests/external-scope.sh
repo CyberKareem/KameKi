@@ -122,10 +122,19 @@ grep -q 'NOTHING was scanned' "$S/log" \
 grep -q 'do not report this scope' "$S/log" \
   && ok "and says not to report the scope" \
   || no "and says not to report the scope" present absent
-if [ -f "$S"/kameki-ext-raw-*/check-state.txt ] 2>/dev/null; then
-  grep -q 'PORT SCANNER DID NOT RUN' "$S"/kameki-ext-raw-*/check-state.txt \
+# -f does not work with a glob: it tests the literal pattern unless the shell
+# happens to expand it to exactly one path, so with no match or several this
+# assertion silently did not run. Resolve the path first, then test it.
+CS=""
+for _c in "$S"/kameki-ext-raw-*/check-state.txt; do
+  [ -f "$_c" ] && { CS="$_c"; break; }
+done
+if [ -n "$CS" ]; then
+  grep -q 'PORT SCANNER DID NOT RUN' "$CS" \
     && ok "and the per-asset state records which it was" \
     || no "and the per-asset state records which it was" present absent
+else
+  no "and the per-asset state records which it was" "a check-state.txt" "none written"
 fi
 # The opposite case must NOT claim the scanner failed.
 printf '#!/bin/sh\nexit 0\n' > "$S/bin/naabu"
