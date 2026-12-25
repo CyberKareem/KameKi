@@ -15,10 +15,49 @@ import kameki_reports as R
 import kameki_xlsx as X
 
 ORG = 'the client'
-TOOLING = ('kameKi (github.com/cyberkareem/kameKi) orchestrating nmap 7.98 '
-           'with the vulners NSE script, netexec over SMB, and nuclei '
-           'templates. Raw evidence is retained for every check and named in '
-           'each finding. The CVSS Score column is the CVSS v2 base score '
+# What the tooling line may claim about tools and retention is decided per run
+# by tooling_for(), not asserted here. This constant used to state "netexec over
+# SMB" and "Raw evidence is retained for every check and named in each finding"
+# unconditionally -- the first false on any run without credentials, the second
+# false on every run that does not set KEEP_EVIDENCE, which is the default.
+def tooling_for(raw_dir, m):
+    """Name the tools that produced evidence, and nothing else.
+
+    A tool is listed when the run left output from it. Listing netexec on a run
+    with no credentials, or promising that raw evidence is retained when the
+    default removes it, are both claims about work rather than descriptions of
+    it -- and the second is the one a client would rely on if they ever
+    challenged a finding.
+    """
+    import os as _os
+
+    def _has(name):
+        p = _os.path.join(raw_dir, name)
+        try:
+            return _os.path.getsize(p) > 0
+        except OSError:
+            return False
+
+    used = []
+    if _has('service-cves.txt'):
+        used.append('nmap with the vulners NSE script')
+    if _has('nuclei.json'):
+        used.append('nuclei templates')
+    if _has('auth-status.txt'):
+        used.append('netexec')
+    if _os.path.isdir(_os.path.join(raw_dir, 'tls')):
+        used.append('testssl.sh')
+    if _has('open-ports.txt'):
+        used.append('naabu')
+    if not used:
+        return ' produced no tool output for this scope'
+    if len(used) == 1:
+        return ' orchestrating ' + used[0]
+    return ' orchestrating ' + ', '.join(used[:-1]) + ' and ' + used[-1]
+
+
+TOOLING = ('kameKi (github.com/cyberkareem/kameKi){tools}. '
+           'The CVSS Score column is the CVSS v2 base score '
            'published by the source vulnerability database, which is the '
            'convention the external assessment used; where a CVSS v3.1 vector '
            'is also published it is shown in the finding. Severity '
@@ -93,10 +132,23 @@ def narratives(m, profile, org=ORG):
                 'Repeated rejected logons; coverage understated as a result.'))
     cov.append(('Live but no SMB channel', m['no_smb'],
                 'Outside the credentialed stage by construction.'))
-    cov.append(('Windows patch-level data collected', '0 (0%)',
-                'systeminfo was blocked, so no hotfix comparison was possible.'))
+    # Both of these were hardcoded: the patch row always read "0 (0%)" with
+    # "systeminfo was blocked", and the web row always read "Assessed with
+    # nuclei templates". Neither was ever a measurement. On an unauthenticated
+    # run nothing is blocked, because nothing is attempted, and a row that
+    # names a collection method the run never used invites a reader to believe
+    # a control stopped it.
+    if (m.get('auth_ok') or 0) > 0:
+        cov.append(('Windows patch-level data collected', '0 (0%)',
+                    'systeminfo returned no data, so no hotfix comparison '
+                    'was possible.'))
+    else:
+        cov.append(('Windows patch-level data collected', 'Not assessed',
+                    'No credentialed session was established, so patch state '
+                    'was not collected and is unknown rather than clean.'))
     cov.append(('Web services identified', m['web_hosts'],
-                'Assessed with nuclei templates.'))
+                'Assessed with nuclei templates.' if m.get('web_hosts')
+                else 'No web service answered, so none was assessed.'))
     if m.get('retest'):
         cov.append((f"Confirmed live only by the {m['retest']['date']} retest",
                     m['retest']['count'],
@@ -331,18 +383,54 @@ def run(scope, root, kb_dir, outdir, stamp,
                 extras, org, scope_label, today,
                 suppress_nuclei=A.SUPPRESS_NUCLEI)
 
+    # The scan profile is the line on page 1 that an auditor reads to establish
+    # what kind of assessment this was, so it is derived from what the run did
+    # and never defaulted.
+    #
+    # It used to be profiles.get(scope) with a hardcoded credentialed dict as
+    # the fallback. That lookup could not hit: build_deliverables passes the
+    # literal scope 'engagement', and scan_profile_text holds only the keys
+    # 'the first scope', 'the second scope' and 'the client', which are scrub
+    # artifacts rather than scope names. So the fallback was the ONLY profile
+    # kameKi could emit, and it told a bank that an unauthenticated external
+    # scan of three addresses was a "Full Vulnerability - Credentialed Where
+    # Possible" assessment with "domain credentials applied where they were
+    # accepted". No credentials existed.
     profiles = extras.get('scan_profile_text', {})
-    profile = profiles.get(scope) or {
-        'profile_name': 'Full Vulnerability - Credentialed Where Possible',
-        'profile_description':
-            'Network, service and web assessment with domain credentials '
-            'applied where they were accepted.'}
+    profile = profiles.get(scope)
+    if not profile:
+        _auth = m.get('auth_ok') or 0
+        _smb = m.get('smb_hosts') or 0
+        if _auth > 0:
+            profile = {
+                'profile_name': 'Credentialed Assessment',
+                'profile_description':
+                    'Network, service and web assessment, with credentialed '
+                    'collection on the %d host(s) that accepted the supplied '
+                    'account.' % _auth}
+        elif _smb > 0:
+            profile = {
+                'profile_name': 'Unauthenticated - Credentials Supplied but '
+                                'Not Accepted',
+                'profile_description':
+                    'Network, service and web assessment. Credentialed '
+                    'collection was attempted against %d host(s) and no '
+                    'session was established, so every result here rests on '
+                    'unauthenticated checks.' % _smb}
+        else:
+            profile = {
+                'profile_name': 'Unauthenticated Assessment',
+                'profile_description':
+                    'Network, service and web assessment by unauthenticated '
+                    'checks only. No credentialed collection was performed, so '
+                    'nothing here reflects a host\'s configuration or its '
+                    'installed updates.'}
 
     n = narratives(m, profile, org)
     ctx = dict(m)
     ctx.update(n)
     ctx['audited'] = m['scan_start']
-    ctx['tooling'] = TOOLING
+    ctx['tooling'] = TOOLING.format(tools=tooling_for(raw_dir, m))
     ctx['avg_per_asset'] = (round(m['total_hm'] / m['assets_with_findings'], 1)
                             if m['assets_with_findings'] else 0.0)
     ctx['top_hosts'] = m['hosts_with_findings']

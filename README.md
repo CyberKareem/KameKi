@@ -392,8 +392,19 @@ reporting all 659 buried a High under hundreds of "a port answered".
 ## External assessment
 
 ```bash
-ORG='Acme Bank' ./kameki.sh external --scope scope.txt --authorization ENG-2026-114
+sudo ./kameki.sh external --org 'Acme Bank' --scope scope.txt \
+     --authorization ENG-2026-114 --http-rate 25 \
+     --branding ~/kameki-branding/branding.json --keep-evidence
 ```
+
+Everything that matters is a flag. `sudo` on a default Debian sudoers refuses
+`-E` with *"preserving the entire environment is not supported"* and then drops
+every variable, so `ORG=... EXT_HTTP_RATE=25 sudo -E ./kameki.sh external` loses
+both: `ORG` fails loudly because it is required, and the rate limit fails
+**silently** and the run goes out at the default. If you prefer the variables,
+the portable form is `sudo env ORG=... EXT_HTTP_RATE=25 ./kameki.sh external`.
+The header prints the effective rates before anything is probed, for exactly
+this reason.
 
 `scope.txt` holds domains, hostnames, addresses or networks, one per line. The
 run ends with the same four files a credentialed internal run produces.

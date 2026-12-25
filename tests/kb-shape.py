@@ -12,6 +12,7 @@ import glob
 import io
 import json
 import os
+import re
 import sys
 
 # Required of every entry, because the generator cannot render a finding
@@ -30,6 +31,13 @@ REQUIRED_MATERIAL = ('impact', 'solution', 'solution_type',
 NOT_FINDINGS = ('parse-spec.json',)
 
 BANDS = (('HIGH', 7.0), ('MEDIUM', 4.0), ('LOW', 0.0))
+
+# Lowercase, digits, hyphens and underscores. Underscores are allowed because a
+# tool's own module name can carry one -- nxc-module-coerce_plus is NetExec's
+# actual module id and changing it would make the entry lie about what ran. What
+# this rejects is a SPACE, which is what a scrub placeholder or a sentence
+# fragment brings with it, and upper case, which no id in this base uses.
+SLUG = re.compile(r'^[a-z0-9]+(?:[-_][a-z0-9]+)*$')
 
 
 def band(score):
@@ -63,6 +71,15 @@ def main():
         for e in entries:
             n += 1
             eid = e.get('id', '<no id>')
+            # The id is PRINTED to the client, in the detail report's Check
+            # field, as kameKi::<id>. It is not prose, so it never passes
+            # through the runtime scrubber -- which is how
+            # "Check: kameKi::the second scope-authenticated-scan-not-achieved"
+            # reached a bank's report while the filter correctly stripped every
+            # occurrence of that placeholder from the prose around it.
+            if not SLUG.match(str(eid)):
+                bad.append('%s: id %r is printed to the client and is not a '
+                           'clean slug' % (rel, eid))
             missing = [k for k in REQUIRED if not str(e.get(k, '')).strip()
                        and e.get(k) != 0 and e.get(k) != 0.0]
             if missing:

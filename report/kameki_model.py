@@ -286,17 +286,36 @@ def build(scope_dir, raw_dir, supplied_targets, kb, aliases, fallbacks,
 
     # ---- detectors --------------------------------------------------------
     findings = []
+    # Is this an external evidence directory? check-state.txt is written only
+    # by the external subcommand, and its presence changes which detectors may
+    # speak. The internal credentialed detectors below all key on conditions
+    # that are TRIVIALLY TRUE externally -- zero authenticated hosts, no patch
+    # data, no share enumeration -- so run unguarded they assert that a
+    # credentialed stage was attempted and failed, when none was configured.
+    #
+    # A real external report carried the consequences to a bank: that the scope
+    # was "commissioned and executed as an authenticated vulnerability
+    # assessment", that "systeminfo collection was blocked across the entire
+    # engagement", and a count of servers from a different engagement entirely.
+    # None of it happened, and all of it was true of the internal entries'
+    # conditions.
+    external = os.path.exists(os.path.join(raw_dir, 'check-state.txt'))
+
     findings += D.cve_findings(svc, hostname_of, os_of)
     cve_inventory = D.cve_instances(svc, hostname_of)
     findings += D.nuclei_findings(nuclei, hostname_of, os_of,
                                  suppress=suppress_nuclei)
     null_outcomes = K.parse_null_session_outcomes(
         os.path.join(raw_dir, 'null-session.txt'))
-    findings += D.smb_findings(banners, smbsec, shares, hostname_of, os_of,
+    if not external:
+        findings += D.smb_findings(banners, smbsec, shares, hostname_of, os_of,
                                auth_ok, null_outcomes)
-    findings += D.policy_findings(pol, hostname_of, os_of)
-    findings += D.local_admin_findings(la, hostname_of, os_of)
-    findings += D.pwned_findings(pwned, hostname_of, os_of)
+    if not external:
+        findings += D.policy_findings(pol, hostname_of, os_of)
+    if not external:
+        findings += D.local_admin_findings(la, hostname_of, os_of)
+    if not external:
+        findings += D.pwned_findings(pwned, hostname_of, os_of)
     findings += D.extra_smb_findings(banners, smbsec, la, pol, hostname_of,
                                      os_of)
 
@@ -315,11 +334,14 @@ def build(scope_dir, raw_dir, supplied_targets, kb, aliases, fallbacks,
         findings += D.service_hygiene_findings(svc, hostname_of, os_of)
 
     authorities = D.intended_authorities(outcomes, auth_ok)
-    findings += D.auth_outcome_findings(outcomes, authorities, set(auth_fail),
+    if not external:
+        findings += D.auth_outcome_findings(outcomes, authorities, set(auth_fail),
                                         hostname_of, os_of)
-    findings += D.no_smb_channel_findings(live, smb_hosts, hostname_of, os_of, svc)
+    if not external:
+        findings += D.no_smb_channel_findings(live, smb_hosts, hostname_of, os_of, svc)
     findings += D.no_open_port_findings(live, svc, hostname_of, os_of)
-    findings += D.directory_coverage_finding(outcomes, auth_ok, authorities,
+    if not external:
+        findings += D.directory_coverage_finding(outcomes, auth_ok, authorities,
                                              anchor)
 
     cve_rows = sum(1 for f in findings if f['kb_id'] in ('service-cve', 'service-cve-unconfirmed'))
@@ -327,12 +349,18 @@ def build(scope_dir, raw_dir, supplied_targets, kb, aliases, fallbacks,
     ctx0 = {'auth_fail': auth_fail, 'no_response': no_resp,
             'anchor_ip': anchor, 'live': len(live), 'auth_ok': len(auth_ok),
             'cve_rows': cve_rows}
-    findings += D.coverage_findings(ctx0, hostname_of, os_of)
-    findings += D.estate_findings(ctx0)
-    findings += D.service_enumeration_gap(svc, anchor, hostname_of, os_of)
-    findings += D.ad_module_findings(raw_dir, hostname_of, os_of, anchor)
-    findings += D.retest_depth_findings(raw_dir, svc, hostname_of, os_of)
-    findings += D.web_cve_gap_finding(len(nuclei), anchor)
+    if not external:
+        findings += D.coverage_findings(ctx0, hostname_of, os_of)
+    if not external:
+        findings += D.estate_findings(ctx0)
+    if not external:
+        findings += D.service_enumeration_gap(svc, anchor, hostname_of, os_of)
+    if not external:
+        findings += D.ad_module_findings(raw_dir, hostname_of, os_of, anchor)
+    if not external:
+        findings += D.retest_depth_findings(raw_dir, svc, hostname_of, os_of)
+    if not external:
+        findings += D.web_cve_gap_finding(len(nuclei), anchor)
     findings += D.host_alive_findings(live, disc, hostname_of, os_of)
     findings += D.informational_findings(svc, web, auth_ok, auth_fail,
                                          hostname_of, os_of)

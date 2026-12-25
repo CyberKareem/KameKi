@@ -347,6 +347,16 @@ ext_coverage(){
   printf '  %-34s %s\n' "not probed, outside authorisation" "$(cnt "$RAW/third-party.txt")"
   printf '  %-34s %s\n' "checks ending NOT ASSESSED" "${NA:-0}"
   printf '  %-34s %s\n' "stages a control cut short" "${BLOCKED:-0}"
+  # Everything ext_note recorded. These are tool failures, and a tool that did
+  # not run is not a finding of nothing -- it is the absence of a measurement,
+  # which is the one thing this report must never present as a clean result.
+  if [ -s "$RAW/external-notes.txt" ]; then
+    warn "$(cnt "$RAW/external-notes.txt") tool failure(s) during this run:"
+    sed 's/^/      /' "$RAW/external-notes.txt"
+    dim "each one means a check did not complete. The assets it covered are"
+    dim "reported as NOT ASSESSED, not as assessed and clean."
+    EXT_GATE_FAILED=1
+  fi
   if [ "${BLOCKED:-0}" -gt 0 ]; then
     warn "a control in the path stopped ${BLOCKED} stage(s) part way"
     dim "those assets are reported as NOT ASSESSED. Re-run from an allowlisted"
@@ -384,6 +394,24 @@ cmd_external(){
       --safe)          EXT_CONTENT=0; EXT_NUCLEI_SEVERITY="low,medium,high,critical"
                        EXT_HTTP_RATE=20; shift ;;
       --ports)         EXT_PORTS="$2"; shift 2 ;;
+      # Flags, not only environment variables. sudo on a default Debian
+      # sudoers refuses -E with "preserving the entire environment is not
+      # supported", and then ORG=... EXT_HTTP_RATE=25 sudo -E ./kameki.sh
+      # loses BOTH. ORG failed loudly because it is required. The rate limit
+      # failed silently and the run went out at the default -- which is the
+      # one setting whose whole purpose is not to overwhelm a live perimeter.
+      --branding)      KAMEKI_BRANDING="$2"; export KAMEKI_BRANDING; shift 2 ;;
+      --expected)      KAMEKI_EXPECTED="$2"; export KAMEKI_EXPECTED; shift 2 ;;
+      --rate)          EXT_RATE="$2"; shift 2 ;;
+      --http-rate)     EXT_HTTP_RATE="$2"; shift 2 ;;
+      --max-assets)    EXT_MAX_ASSETS="$2"; shift 2 ;;
+      --max-inscope)   EXT_MAX_INSCOPE="$2"; shift 2 ;;
+      --no-discover)   EXT_DISCOVER=0; shift ;;
+      --keep-evidence) KEEP_EVIDENCE=1; shift ;;
+      -h|--help)       cmd_usage ;;
+      --*)             err "unknown option: $1"
+                       dim "run '$0 --help' for the options this accepts"
+                       exit 1 ;;
       *) shift ;;
     esac
   done
@@ -434,7 +462,26 @@ cmd_external(){
   dim "authorisation    ${EXT_AUTHORIZATION:-none (--safe)}"
   dim "ports            $EXT_PORTS at $EXT_RATE pps"
   dim "http rate        $EXT_HTTP_RATE rps   templates ${EXT_NUCLEI_SEVERITY}"
+  # If this says 50 when you asked for 25, sudo dropped the environment. The
+  # header is printed before anything is probed precisely so that is catchable.
+  if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ -z "${KAMEKI_ENV_OK:-}" ]; then
+    dim "running under sudo: check the rates above are the ones you asked for."
+    dim "sudo may drop environment variables entirely; --rate and --http-rate"
+    dim "are flags for that reason, or use: sudo env VAR=value $0 external ..."
+  fi
   dim "content discov.  $([ "${EXT_CONTENT:-1}" -eq 1 ] && echo on || echo off)"
+  # Said before anything is probed, because the deliverables are built ninety
+  # minutes later and an unbranded set is only discovered when they are opened.
+  # This is the third thing sudo silently dropped from a documented invocation,
+  # after the client name and the rate limit.
+  if [ -n "${KAMEKI_BRANDING:-}" ] && [ -f "${KAMEKI_BRANDING}" ]; then
+    dim "branding         ${KAMEKI_BRANDING}"
+  else
+    warn "no branding configured: the four files will carry no logo and no"
+    warn "contact address. Pass --branding <file>, or accept an unbranded set."
+    dim "sudo drops environment variables, so KAMEKI_BRANDING set in your shell"
+    dim "does not reach a run started with sudo -- hence the flag."
+  fi
 
   mkdir -p "$RAW"
   {

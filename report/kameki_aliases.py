@@ -43,7 +43,7 @@ ALIASES = {
     'no-windows-patch-level-data':
         'windows-patch-level-enumeration-unavailable',
     'version-inference-limitation': 'cve-attribution-by-version-inference',
-    'scope-unauthenticated': 'the second scope-authenticated-scan-not-achieved',
+    'scope-unauthenticated': 'authenticated-scan-not-achieved-for-scope',
     'web-cve-list-not-populated': 'web-application-cve-list-not-populated',
     'retest-depth-gap': 'retest-service-enumeration-not-achieved',
     'nxc-module-coerce_plus': 'nxc-module-coerce_plus',

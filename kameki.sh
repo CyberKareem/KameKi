@@ -5,12 +5,23 @@
 #  Subcommands:
 #    install            install every dependency (needs internet)
 #    install --bundle F install from an offline bundle (no internet)
+#    install --external install the external assessment tools (Go binaries)
 #    update             refresh templates, CVE data and definitions
 #    bundle             build an offline bundle at the office
 #    doctor             diagnose what is missing or broken, including auth
 #    preflight          test credential formats safely against one host
 #    run                run the assessment (default)
 #    report             build the four client deliverables from evidence
+#    external --org X --scope F --authorization R
+#                       assess the internet-facing estate, ending in the
+#                       same four files. Needs --scope and, unless --safe,
+#                       an --authorization reference written into the
+#                       evidence. A declared address or network is probed;
+#                       anything a name resolves to that you did not declare
+#                       is recorded as out of scope, never as clean.
+#                       --rate, --http-rate, --max-assets and --max-inscope are
+#                       flags because sudo may drop the environment entirely,
+#                       which loses a rate limit silently.
 #    cleanup            shred credentials and remove artifacts
 #
 #  Needs nmap, nxc, python3 and jq. No server, no daemon, no feed sync.
@@ -599,11 +610,11 @@ pkg_mgr(){
 
 pkg_names(){ # manager -> the system package set for that distribution
   case "$1" in
-    apt)    echo "nmap jq gawk curl git zstd unzip python3-pip pipx onesixtyone poppler-utils" ;;
-    dnf|yum) echo "nmap jq gawk curl git zstd unzip python3-pip pipx poppler-utils" ;;
-    zypper) echo "nmap jq gawk curl git zstd unzip python3-pip python3-pipx poppler-tools" ;;
-    pacman) echo "nmap jq gawk curl git zstd unzip python-pip python-pipx poppler" ;;
-    apk)    echo "nmap jq gawk curl git zstd unzip py3-pip py3-pipx poppler-utils" ;;
+    apt)    echo "nmap jq gawk curl git zstd unzip python3-pip pipx python3-dev build-essential cargo rustc libpcap-dev onesixtyone poppler-utils" ;;
+    dnf|yum) echo "nmap jq gawk curl git zstd unzip python3-pip pipx python3-devel gcc gcc-c++ make cargo rust libpcap-devel poppler-utils" ;;
+    zypper) echo "nmap jq gawk curl git zstd unzip python3-pip python3-pipx python3-devel gcc gcc-c++ make cargo rust libpcap-devel poppler-tools" ;;
+    pacman) echo "nmap jq gawk curl git zstd unzip python-pip python-pipx base-devel rust libpcap poppler" ;;
+    apk)    echo "nmap jq gawk curl git zstd unzip py3-pip py3-pipx python3-dev build-base cargo rust libpcap-dev poppler-utils" ;;
     *)      echo "" ;;
   esac
 }
@@ -644,17 +655,66 @@ pkg_note(){
   esac
 }
 
+# The external assessment tools. They are Go binaries published as releases
+# rather than distribution packages, so they are installed separately and only
+# when asked for: an internal credentialed assessment needs none of them, and an
+# install that pulled a Go toolchain onto every scan host would be worse than
+# the separation.
+ext_tools_install(){
+  step "External assessment tools"
+  local GOBIN="${GOBIN:-/usr/local/bin}"
+  if ! have go; then
+    err "go is not installed, and these are Go binaries"
+    dim "either: $(pkg_mgr >/dev/null 2>&1 && echo "$(pkg_mgr) install golang" || echo 'install golang')"
+    dim "or download the release binaries into $GOBIN:"
+    dim "  https://github.com/projectdiscovery  (subfinder dnsx naabu httpx nuclei tlsx cdncheck katana)"
+    dim "  https://github.com/ffuf/ffuf   https://github.com/sensepost/gowitness"
+    dim "doctor will tell you which are still missing"
+    return 1
+  fi
+  local pkg ok=0 bad=0
+  for pkg in \
+    github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest \
+    github.com/projectdiscovery/dnsx/cmd/dnsx@latest \
+    github.com/projectdiscovery/naabu/v2/cmd/naabu@latest \
+    github.com/projectdiscovery/httpx/cmd/httpx@latest \
+    github.com/projectdiscovery/tlsx/cmd/tlsx@latest \
+    github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest \
+    github.com/projectdiscovery/katana/cmd/katana@latest \
+    github.com/ffuf/ffuf/v2@latest \
+    github.com/sensepost/gowitness@latest ; do
+    local name="${pkg%@latest}"; name="${name##*/}"
+    if GOBIN="$GOBIN" go install "$pkg" >/dev/null 2>&1; then
+      printf "    %-14s ok\n" "$name"; ok=$((ok+1))
+    else
+      printf "    %-14s ${RED}failed${RST}\n" "$name"; bad=$((bad+1))
+    fi
+  done
+  info "installed $ok, failed $bad"
+  # naabu needs libpcap headers to build on most distributions. Say so rather
+  # than leaving a bare "failed" against the one tool the port stage depends on.
+  if ! have naabu; then
+    warn "naabu is the port stage's scanner and did not install"
+    dim "it needs libpcap headers: apt install libpcap-dev (or libpcap-devel)"
+    dim "without it the stage falls back to nmap over the top 1000 ports only,"
+    dim "which is a narrower assessment and is recorded as such"
+  fi
+  [ "$bad" -eq 0 ]
+}
+
 cmd_install(){
-  local BUNDLE=""
+  local BUNDLE="" EXTERNAL=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --bundle) BUNDLE="$2"; shift 2 ;;
+      --bundle)   BUNDLE="$2"; shift 2 ;;
+      --external) EXTERNAL=1; shift ;;
       *) shift ;;
     esac
   done
 
   step "kameki install  (offline bundle: ${BUNDLE:-none})"
   need_root install
+  [ "$EXTERNAL" -eq 1 ] && { ext_tools_install; }
 
   local OFF=0
   [ -n "$BUNDLE" ] && OFF=1
@@ -751,8 +811,25 @@ cmd_install(){
 
   info "installing python tools"
   local PIPX_HOME_DIR="${SUDO_USER:+/home/$SUDO_USER/.local}"
-  su "${SUDO_USER:-root}" -c "pipx install $NETEXEC_REPO" >/dev/null 2>&1 || \
-    pip3 install --break-system-packages "$NETEXEC_REPO" >/dev/null 2>&1 || warn "netexec install failed"
+  # NetExec builds native extensions -- cryptography and pydantic-core need a
+  # Rust toolchain and Python headers -- so it fails on a host that has pipx
+  # but not build-essential, python3-dev and cargo. Those are now in the
+  # package set above. The output used to be discarded, which left a bare
+  # "netexec install failed" and nothing to act on; this file's own say_err
+  # comment says a tool that fails silently is worse than one that fails
+  # loudly, and this was the one place that ignored it.
+  local _nxcout=""
+  su "${SUDO_USER:-root}" -c "pipx ensurepath" >/dev/null 2>&1 || true
+  if ! _nxcout=$(su "${SUDO_USER:-root}" -c "pipx install $NETEXEC_REPO" 2>&1); then
+    if ! _nxcout=$(pip3 install --break-system-packages "$NETEXEC_REPO" 2>&1); then
+      err "netexec install failed"
+      say_err "$_nxcout" "pipx and pip3 both produced no output, which usually means neither is on PATH"
+      dim "install it by hand with:"
+      dim "  sudo $(pkg_mgr 2>/dev/null || echo apt) install -y pipx git python3-dev build-essential cargo rustc"
+      dim "  pipx ensurepath && pipx install $NETEXEC_REPO"
+      dim "then: $0 doctor"
+    fi
+  fi
   su "${SUDO_USER:-root}" -c "pipx install wesng" >/dev/null 2>&1 || \
     pip3 install --break-system-packages wesng >/dev/null 2>&1 || warn "wesng install failed"
   su "${SUDO_USER:-root}" -c "pipx ensurepath" >/dev/null 2>&1 || true
@@ -887,6 +964,25 @@ cmd_doctor(){
   for t in testssl.sh onesixtyone; do
     have "$t" && printf "    %-14s ok\n" "$t" || printf "    %-14s ${YEL}absent (optional)${RST}\n" "$t"
   done
+  echo
+  echo "  external assessment"
+  # Each of these degrades its stage to NOT ASSESSED rather than failing the
+  # run. That is the honest behaviour, and it also means an operator can finish
+  # a whole external assessment, read a near-empty report, and only discover why
+  # by going back through the warnings. doctor says it up front instead.
+  local EXTMISS=0
+  for t in subfinder dnsx naabu httpx tlsx cdncheck; do
+    if have "$t"; then printf "    %-14s ok\n" "$t"
+    else printf "    %-14s ${RED}missing${RST}\n" "$t"; EXTMISS=$((EXTMISS+1)); fi
+  done
+  for t in amass katana ffuf gowitness prowler; do
+    have "$t" && printf "    %-14s ok\n" "$t" \
+      || printf "    %-14s ${YEL}absent (that stage reports NOT ASSESSED)${RST}\n" "$t"
+  done
+  if [ "$EXTMISS" -gt 0 ]; then
+    printf "    %s\n" "${YEL}$EXTMISS required external tool(s) missing: $0 install --external${RST}"
+    ISSUES=$((ISSUES+1))
+  fi
   echo
   echo "  deliverables"
   if [ ! -f "$REPORT_DIR/generate.py" ]; then

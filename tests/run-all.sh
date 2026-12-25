@@ -54,6 +54,7 @@ run "estate identifiers"        python3 tests/identifiers.py
 run "knowledge base shape"      python3 tests/kb-shape.py
 run "external detectors"        python3 tests/external-detect.py
 run "external tool invocations"  python3 tests/external-tools.py
+run "external detector gate"     python3 tests/external-gate.py
 
 printf '\n════════════════════════════════════════════════════════\n'
 if [ "$FAIL" -eq 0 ]; then

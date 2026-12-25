@@ -42,6 +42,9 @@ ext_state(){            # check, asset, state, detail
 # connection reset mid-run is the same thing by another route.
 ext_blocked_code(){ case "$1" in 429|406|503) return 0 ;; esac; return 1; }
 
+# Written AND read. This was write-only: every tool failure it recorded went
+# into a file nothing ever opened, so a stage that did not run looked exactly
+# like a stage that found nothing. ext_coverage now prints them.
 ext_note(){ printf '%s\n' "$*" >> "$RAW/external-notes.txt"; }
 
 # ---------------------------------------------------------------------------
@@ -304,13 +307,21 @@ ext_ports(){
   if is_done extports; then info "skipped (resume)"; else
     : > "$RAW/open-ports.txt"
     if have naabu; then
-      naabu -list "$RAW/in-scope-assessed.txt" -p "$EXT_PORTS" -rate "$EXT_RATE" -silent \
-            -o "$RAW/naabu.txt" </dev/null >/dev/null 2>&1 || ext_note "naabu exited non-zero"
+      if ! naabu -list "$RAW/in-scope-assessed.txt" -p "$EXT_PORTS" -rate "$EXT_RATE" \
+                 -silent -o "$RAW/naabu.txt" </dev/null 2>"$RAW/naabu.err" >/dev/null; then
+        EXT_SCANNER_FAILED=1
+        err "the port scanner exited non-zero -- NOTHING was scanned"
+        say_err "$(tail -8 "$RAW/naabu.err" 2>/dev/null)" \
+                "naabu printed nothing; it usually needs root for SYN scanning and libpcap to build"
+      fi
       sort -u "$RAW/naabu.txt" 2>/dev/null > "$RAW/open-ports.txt" || true
     else
       warn "naabu absent: falling back to nmap on the top 1000 ports"
+      ext_state ports scope not-assessed "naabu absent, only the top 1000 ports were scanned"
       nmap -Pn -n --top-ports 1000 --min-rate "$EXT_RATE" -iL "$RAW/in-scope-assessed.txt" \
-           -oG "$RAW/naabu-fallback.gnmap" >/dev/null 2>&1 || true
+           -oG "$RAW/naabu-fallback.gnmap" 2>"$RAW/nmap.err" >/dev/null \
+        || { EXT_SCANNER_FAILED=1; err "the fallback port scan also failed"
+             say_err "$(tail -8 "$RAW/nmap.err" 2>/dev/null)" "nmap printed nothing"; }
       awk '/Ports:/{split($0,a,"Ports: ");n=split(a[2],p,", ");
                     for(i=1;i<=n;i++){split(p[i],f,"/"); if(f[2]=="open") print $2":"f[1]}}' \
           "$RAW/naabu-fallback.gnmap" 2>/dev/null | sort -u > "$RAW/open-ports.txt" || true
@@ -337,7 +348,13 @@ ext_ports(){
     done
     grep -vxFf "$RAW/live.txt" "$RAW/in-scope-assessed.txt" 2>/dev/null \
       | grep -ve '^[[:space:]]*$' > "$RAW/no-response.txt" || true
-    while read -r ip; do [ -n "$ip" ] && ext_state ports "$ip" not-assessed "no port answered"; done \
+    # "No port answered" and "the scanner never ran" produce the same empty
+    # file and mean opposite things. The first is a measurement; the second is
+    # the absence of one, and reporting it as the first tells a client their
+    # live hosts are decommissioned. The state carries which it was.
+    _why="no port answered"
+    [ "${EXT_SCANNER_FAILED:-0}" -eq 1 ] && _why="THE PORT SCANNER DID NOT RUN -- nothing is known about this address"
+    while read -r ip; do [ -n "$ip" ] && ext_state ports "$ip" not-assessed "$_why"; done \
       < "$RAW/no-response.txt"
 
     # One nmap pass per host, only over the ports naabu proved open.
@@ -358,6 +375,18 @@ ext_ports(){
     mark_done extports
   fi
   info "answering: $(cnt "$RAW/live.txt") of $(cnt "$RAW/in-scope.txt") in-scope address(es)"
+  if [ "$(cnt "$RAW/live.txt")" -eq 0 ]; then
+    if [ "${EXT_SCANNER_FAILED:-0}" -eq 1 ]; then
+      err "no address answered AND the scanner failed: this assessed NOTHING"
+      dim "do not report this scope. Fix the scanner and re-run."
+    else
+      warn "no address answered on any port"
+      dim "before reporting these as decommissioned, check from another source"
+      dim "address: a filtering device in front of the estate, or egress"
+      dim "filtering at your end, produces exactly this result"
+    fi
+    EXT_GATE_FAILED=1
+  fi
   info "open ports: $(cnt "$RAW/open-ports.txt")   inferred CVEs: $(cnt "$RAW/service-cve-list.txt")"
   dim "the CVE figure is banner inference, not a tested result; the knowledge base"
   dim "entry carries that caveat into the client text rather than an appendix"

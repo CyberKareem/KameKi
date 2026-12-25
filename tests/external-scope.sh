@@ -103,6 +103,44 @@ for c in 200 301 401 404 500; do
   ext_blocked_code "$c" && no "$c is not treated as blocked" no yes || ok "$c is not treated as blocked"
 done
 
+
+echo
+echo "a scanner that did not run is not a host that did not answer"
+# These produce the same empty file and mean opposite things. Reporting the
+# second as the first told a client that three live addresses, one of them a
+# production mail server with a PTR record, were decommissioned.
+S=$(mktemp -d)
+mkdir -p "$S/bin" "$S/raw"
+printf '#!/bin/sh\nexit 1\n' > "$S/bin/naabu"; chmod +x "$S/bin/naabu"
+printf '198.51.100.7\n' > "$S/scope.txt"
+( cd "$S" && PATH="$S/bin:$PATH" EXT_DISCOVER=0 EXT_AMASS=0 \
+    timeout 90 bash "$OLDPWD/kameki.sh" external --org T --scope scope.txt \
+    --safe --out out ) > "$S/log" 2>&1 || true
+grep -q 'NOTHING was scanned' "$S/log" \
+  && ok "a failing scanner says nothing was scanned" \
+  || no "a failing scanner says nothing was scanned" present absent
+grep -q 'do not report this scope' "$S/log" \
+  && ok "and says not to report the scope" \
+  || no "and says not to report the scope" present absent
+if [ -f "$S"/kameki-ext-raw-*/check-state.txt ] 2>/dev/null; then
+  grep -q 'PORT SCANNER DID NOT RUN' "$S"/kameki-ext-raw-*/check-state.txt \
+    && ok "and the per-asset state records which it was" \
+    || no "and the per-asset state records which it was" present absent
+fi
+# The opposite case must NOT claim the scanner failed.
+printf '#!/bin/sh\nexit 0\n' > "$S/bin/naabu"
+rm -rf "$S"/kameki-ext-raw-* "$S/out" "$S/log"
+( cd "$S" && PATH="$S/bin:$PATH" EXT_DISCOVER=0 EXT_AMASS=0 \
+    timeout 90 bash "$OLDPWD/kameki.sh" external --org T --scope scope.txt \
+    --safe --out out ) > "$S/log" 2>&1 || true
+grep -q 'NOTHING was scanned' "$S/log" \
+  && no "a scanner that ran and found nothing says so instead" absent present \
+  || ok "a scanner that ran and found nothing says so instead"
+grep -q 'filtering device' "$S/log" \
+  && ok "and warns that filtering looks identical" \
+  || no "and warns that filtering looks identical" present absent
+rm -rf "$S"
+
 echo
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
