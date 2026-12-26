@@ -38,6 +38,21 @@ def tooling_for(raw_dir, m):
         except OSError:
             return False
 
+    def _dir_has_output(name):
+        """A directory that exists is not a tool that ran.
+
+        Stage E5 does mkdir -p on its TLS directory before it knows whether
+        the tool is installed, so testing the directory claimed testssl.sh on
+        every external run, including every run where testssl.sh is absent.
+        What a reader can rely on is a file with something in it.
+        """
+        d = _os.path.join(raw_dir, name)
+        try:
+            return any(_os.path.getsize(_os.path.join(d, f)) > 0
+                       for f in _os.listdir(d))
+        except OSError:
+            return False
+
     used = []
     if _has('service-cves.txt'):
         used.append('nmap with the vulners NSE script')
@@ -45,10 +60,16 @@ def tooling_for(raw_dir, m):
         used.append('nuclei templates')
     if _has('auth-status.txt'):
         used.append('netexec')
-    if _os.path.isdir(_os.path.join(raw_dir, 'tls')):
+    if _dir_has_output('tls'):
         used.append('testssl.sh')
-    if _has('open-ports.txt'):
+    # open-ports.txt is written by whichever scanner ran. naabu writes it from
+    # naabu.txt; when naabu is absent the stage falls back to nmap over the top
+    # 1000 ports and writes the same file, so testing it claimed naabu for work
+    # nmap did -- and over 1.5% of the port range at that.
+    if _has('naabu.txt'):
         used.append('naabu')
+    elif _has('naabu-fallback.gnmap'):
+        used.append('nmap over the top 1000 ports')
     if not used:
         return ' produced no tool output for this scope'
     if len(used) == 1:

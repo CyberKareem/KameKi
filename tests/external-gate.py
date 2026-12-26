@@ -29,6 +29,101 @@ sys.path.insert(0, os.path.join(ROOT, 'report'))
 PASS = FAIL = 0
 
 
+def load_tooling_for():
+    """The shipped tooling_for, executed without importing the generator.
+
+    Importing report/generate.py pulls in reportlab and openpyxl, and this
+    repository deliberately runs without them -- doctor says the four-file
+    output is disabled and the scan proceeds. So the function's own source is
+    compiled and run in an empty namespace instead of mocking it or skipping
+    the check. It uses only its arguments and a local import, and if that ever
+    stops being true this raises NameError and the suite goes red, which is
+    the correct outcome: the claim would no longer be testable in isolation.
+    """
+    src = io.open(os.path.join(ROOT, 'report', 'generate.py'),
+                  encoding='utf-8').read()
+    start = src.index('def tooling_for(')
+    end = src.index('\nTOOLING = ', start)
+    ns = {}
+    exec(compile(src[start:end], 'generate.py', 'exec'), ns)
+    return ns['tooling_for']
+
+
+def tooling_claims():
+    """What the methodology sentence may say it ran.
+
+    A real external report claimed testssl.sh on a host that did not have it:
+    stage E5 does mkdir -p on its TLS directory before testing whether the
+    tool exists, and the claim keyed on the directory. The same sentence
+    claimed naabu for a port sweep nmap did, because the fallback writes the
+    same open-ports.txt. Both are the tool describing work it did not do, in
+    the one paragraph a client reads to know how the numbers were produced.
+    """
+    tf = load_tooling_for()
+    d = tempfile.mkdtemp()
+    try:
+        def fresh():
+            sub = tempfile.mkdtemp(dir=d)
+            return sub
+
+        def write(root, rel, body):
+            p = os.path.join(root, rel)
+            if not os.path.isdir(os.path.dirname(p)):
+                os.makedirs(os.path.dirname(p))
+            io.open(p, 'w', encoding='utf-8').write(body)
+
+        r = fresh()
+        got = tf(r, None)
+        if 'produced no tool output' in got:
+            ok('an empty run claims no tool')
+        else:
+            no('an empty run claims no tool', 'no tool output', got)
+
+        r = fresh()
+        os.makedirs(os.path.join(r, 'tls'))          # mkdir -p, nothing in it
+        got = tf(r, None)
+        if 'testssl' not in got:
+            ok('an empty tls directory does not claim testssl.sh')
+        else:
+            no('an empty tls directory does not claim testssl.sh', 'no claim', got)
+
+        r = fresh()
+        write(r, os.path.join('tls', '203.0.113.9_443.txt'), '')   # zero bytes
+        got = tf(r, None)
+        if 'testssl' not in got:
+            ok('an empty tls transcript does not claim testssl.sh')
+        else:
+            no('an empty tls transcript does not claim testssl.sh', 'no claim', got)
+
+        r = fresh()
+        write(r, os.path.join('tls', '203.0.113.9_443.txt'), 'Testing protocols\n')
+        got = tf(r, None)
+        if 'testssl.sh' in got:
+            ok('a real tls transcript does claim testssl.sh')
+        else:
+            no('a real tls transcript does claim testssl.sh', 'claimed', got)
+
+        r = fresh()
+        write(r, 'naabu-fallback.gnmap', 'Host: 203.0.113.9 ()\n')
+        write(r, 'open-ports.txt', '203.0.113.9:443\n')
+        got = tf(r, None)
+        if 'naabu' not in got and 'top 1000' in got:
+            ok('the nmap fallback is not claimed as naabu')
+        else:
+            no('the nmap fallback is not claimed as naabu', 'nmap top 1000', got)
+
+        r = fresh()
+        write(r, 'naabu.txt', '203.0.113.9:443\n')
+        write(r, 'open-ports.txt', '203.0.113.9:443\n')
+        got = tf(r, None)
+        if 'naabu' in got:
+            ok('a real naabu sweep is claimed as naabu')
+        else:
+            no('a real naabu sweep is claimed as naabu', 'claimed', got)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def ok(label, extra=''):
     global PASS
     PASS += 1
@@ -149,6 +244,8 @@ def main():
         ok('the tooling line is built from what produced evidence')
     else:
         no('the tooling line is built from what produced evidence', 'present', 'absent')
+
+    tooling_claims()
 
     print('\n  %d passed, %d failed' % (PASS, FAIL))
     return 1 if FAIL else 0
