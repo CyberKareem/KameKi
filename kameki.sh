@@ -22,6 +22,12 @@
 #                       --rate, --http-rate, --max-assets and --max-inscope are
 #                       flags because sudo may drop the environment entirely,
 #                       which loses a rate limit silently.
+#                       The port sweep is a CONNECT scan by default. --syn is
+#                       faster over 65535 ports but needs a raw socket, and on
+#                       a NAT'd virtual interface (WSL2, some VM networking)
+#                       the reply can fail to reach it, so every port reads
+#                       filtered and a live estate looks dead. --connect states
+#                       the default explicitly.
 #    cleanup            shred credentials and remove artifacts
 #
 #  Needs nmap, nxc, python3 and jq. No server, no daemon, no feed sync.
