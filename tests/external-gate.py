@@ -175,8 +175,19 @@ GATED = ('smb_findings', 'policy_findings', 'local_admin_findings',
          'service_enumeration_gap', 'web_cve_gap_finding')
 
 # These must NEVER be gated: they are what an external assessment reports with.
-UNGATED = ('cve_findings', 'nuclei_findings', 'no_open_port_findings',
+#
+# nuclei_findings was in this list and should not have been. The external
+# rules module emits template matches itself, severity-aware and mapped to
+# specific entries -- a git-config exposure becomes an exposed version control
+# directory at HIGH, an info-level detection becomes a disclosure. Running the
+# internal detector as well emitted every match a second time under the
+# generic entry, whose summary opens "A nuclei template carrying a CVE
+# identifier matched this service": false for a match with no CVE, and it
+# outranked the correct mapping. Gating it costs an external run nothing,
+# because the module that replaces it covers the same evidence better.
+UNGATED = ('cve_findings', 'no_open_port_findings',
            'host_alive_findings', 'informational_findings')
+GATED = GATED + ('nuclei_findings',)
 
 # Claims the generator may not make unless it can substantiate them per run.
 UNCONDITIONAL = (

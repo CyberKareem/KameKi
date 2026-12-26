@@ -89,9 +89,20 @@ ext_tls(){
   if is_done exttls; then info "skipped (resume)"; else
     mkdir -p "$RAW/tls"
     : > "$RAW/tls-timeout.txt"
+    # A port allowlist cannot know which ports a client chose. On a real
+    # perimeter the one interesting service answered TLS on 10443 -- a common
+    # SSL-VPN port, absent from this list -- so it was never reviewed, while
+    # nmap had already labelled it ssl/. The list stays as the floor, because
+    # a port can speak TLS without nmap recognising the service, and anything
+    # nmap called ssl/ or tls/ is added to it.
     awk -F: '{print $1":"$2}' "$RAW/open-ports.txt" \
-      | grep -E ':(443|8443|9443|636|993|995|465|587|990|3389|5986)$' \
-      | sort -u > "$RAW/tls-endpoints.txt" || : > "$RAW/tls-endpoints.txt"
+      | grep -E ':(443|8443|9443|10443|636|993|995|465|587|990|3389|5986)$' \
+      > "$RAW/tls-endpoints.txt" 2>/dev/null || : > "$RAW/tls-endpoints.txt"
+    awk '/^Nmap scan report for /{ip=$NF; gsub(/[()]/,"",ip); next}
+         /^[0-9]+\/tcp[[:space:]]+open[[:space:]]+(ssl|tls)\//{
+           split($1,a,"/"); if (ip!="") print ip":"a[1] }' \
+        "$RAW/service-cves.txt" 2>/dev/null >> "$RAW/tls-endpoints.txt" || true
+    sort -u -o "$RAW/tls-endpoints.txt" "$RAW/tls-endpoints.txt"
     if have tlsx && [ -s "$RAW/tls-endpoints.txt" ]; then
       tlsx -list "$RAW/tls-endpoints.txt" -json -silent -expired -self-signed \
            -mismatched -untrusted -cipher -tls-version -o "$RAW/tlsx.json" \

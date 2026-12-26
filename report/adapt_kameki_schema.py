@@ -247,8 +247,114 @@ def proven_ports(src):
     return out
 
 
+NMAP_HOST_LINE = re.compile(
+    r'^Nmap scan report for (?:(\S+) \((\d{1,3}(?:\.\d{1,3}){3})\)'
+    r'|(\d{1,3}(?:\.\d{1,3}){3}))\s*$')
+NMAP_PORT_LINE = re.compile(r'^(\d{1,5})/(tcp|udp)\s+(open|open\|filtered)\s+\S+')
+
+
+def service_cves_inventory(path):
+    """(hosts, ports, hosts with none, named) in an nmap -sV transcript."""
+    hosts, cur, named = {}, None, 0
+    for line in read(path).splitlines():
+        m = NMAP_HOST_LINE.match(line)
+        if m:
+            cur = m.group(2) or m.group(3)
+            hosts.setdefault(cur, 0)
+            if m.group(1):
+                named += 1
+            continue
+        if cur and NMAP_PORT_LINE.match(line):
+            hosts[cur] += 1
+    return (len(hosts), sum(hosts.values()),
+            sum(1 for v in hosts.values() if v == 0), named)
+
+
+WEB_PORT = {'https': 443, 'http': 80}
+
+
+def build_web_gnmap(src, dst):
+    """web.gnmap from the HTTP surface an external run actually measured.
+
+    The model computes web_hosts as len(parse_gnmap('web.gnmap')). Only the
+    internal run writes that file; an external run writes http-surface.txt,
+    one row per answering endpoint, and this adapter was creating web.gnmap
+    EMPTY. So every external report stated "Web services identified 0" and
+    "No web service answered, so none was assessed" -- in the same document
+    that carried web findings, and on one run the single High finding was a
+    web finding against an endpoint the coverage table said did not exist.
+
+    Returns the number of hosts written, 0 when there is nothing to write,
+    which leaves the empty file and is then a truthful absence.
+    """
+    surface = os.path.join(src, 'http-surface.txt')
+    if not os.path.exists(surface):
+        return 0
+    # name -> address, as the run's own resolution recorded it.
+    addr = {}
+    for line in read(os.path.join(src, 'resolved.txt')).splitlines():
+        f = line.split('\t')
+        if len(f) >= 2 and f[0].strip() and f[1].strip():
+            addr[f[0].strip().lower()] = f[1].strip()
+
+    hosts = {}
+    for line in read(surface).splitlines():
+        url = line.split('\t')[0].strip()
+        m = re.match(r'^(https?)://([^/:]+)(?::(\d+))?', url)
+        if not m:
+            continue
+        scheme, host, port = m.group(1), m.group(2).lower(), m.group(3)
+        port = int(port) if port else WEB_PORT[scheme]
+        ip = host if re.match(r'^\d{1,3}(?:\.\d{1,3}){3}$', host) else addr.get(host)
+        if not ip:
+            # A name the run never resolved cannot be placed on an address,
+            # and inventing one would attribute a service to the wrong host.
+            continue
+        h = hosts.setdefault(ip, {'name': '' if ip == host else host, 'ports': {}})
+        h['ports'][port] = scheme
+        if not h['name'] and ip != host:
+            h['name'] = host
+
+    if not hosts:
+        return 0
+    out = []
+    for ip in sorted(hosts):
+        ports = ','.join('%d/open/tcp//%s///' % (p, hosts[ip]['ports'][p])
+                         for p in sorted(hosts[ip]['ports']))
+        out.append('Host: %s (%s)\tPorts: %s' % (ip, hosts[ip]['name'], ports))
+    with open(os.path.join(dst, 'web.gnmap'), 'w', encoding='utf-8') as fh:
+        fh.write('\n'.join(out) + '\n')
+    return len(hosts)
+
+
 def build_service_cves(src, dst):
-    """The nmap -sV report the generator parses for the port inventory."""
+    """The nmap -sV report the generator parses for the port inventory.
+
+    An external run has already produced exactly this file, in exactly this
+    format, from its own nmap -sV --script vulners pass. Rebuilding it threw
+    that away and replaced it with a reconstruction drawn from two internal
+    sources: services.txt, which an external run never writes, and
+    targets/<proto>.txt, which covers five protocols -- ldap, smb, mssql, rdp
+    and winrm. Neither open-ports.txt nor ports/map.txt was read at all.
+
+    So a perimeter estate answering on 25, 80 and 443 produced an inventory of
+    ZERO ports however much the scan found, the service versions went with it,
+    and so did the vulners rows the reconstruction has no field for. The report
+    then said no port answered, no version was obtained and therefore nothing
+    could be matched against a vulnerability database -- three statements about
+    the estate, all caused by the adapter, and all of them wrong.
+
+    The discriminator is exact and needs no flag: the internal run writes
+    services.txt and never service-cves.txt; the external run writes
+    service-cves.txt and never services.txt. A copied service-cves.txt that
+    already carries a port therefore came from an external run, and is kept.
+    An internal run reaches the reconstruction below unchanged.
+    """
+    kept = os.path.join(dst, 'service-cves.txt')
+    nhosts, nports, zero, named = service_cves_inventory(kept)
+    if nports:
+        return nhosts, nports, zero, named
+
     live = [l.strip() for l in read(os.path.join(src, 'live.txt')).splitlines() if l.strip()]
     ptr, mac = discovery_names(src)
     scanned, proven = nmap_ports(src), proven_ports(src)
@@ -325,6 +431,7 @@ def main():
     print(f'  copied            {nf} files, redacted {nh} secret occurrence(s)')
     rows = build_auth_status(src, dst)
     live, nports, zero, named = build_service_cves(src, dst)
+    nweb = build_web_gnmap(src, dst)
     # Files the generator opens that a current run has no equivalent for. An
     # empty file is a truthful absence; a missing one is a crash.
     for name in ('service-cve-list.txt', 'smb-security.txt', 'web.gnmap',
@@ -340,6 +447,7 @@ def main():
               f'{rec[1]} failed -- auth-smb.txt was a NetExec crash log')
     print(f'  service-cves.txt  {live} hosts, {nports} ports, {zero} with none, '
           f'{named} named from DNS')
+    print(f'  web.gnmap         {nweb} host(s) answering HTTP')
 
 
 if __name__ == '__main__':

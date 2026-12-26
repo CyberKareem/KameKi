@@ -152,13 +152,21 @@ def narratives(m, profile, org=ORG):
                 'Not assessed. Confirm these are genuinely decommissioned.'))
     cov.append(('Exposed an SMB service', m['smb_hosts'],
                 'Upper bound on credentialed coverage.'))
-    cov.append(('Accepted the supplied credentials',
-                f"{m['auth_ok']} ({auth_pct})",
-                'Hosts with authenticated configuration data.'))
-    cov.append(('Rejected the supplied credentials', m['auth_fail'],
-                'Assessed by unauthenticated network checks only.'))
-    cov.append(('Locked the assessment account out', m['locked_out'],
-                'Repeated rejected logons; coverage understated as a result.'))
+    # With no credential offered, these are not measurements of zero. A printed
+    # 0 against "Rejected the supplied credentials" reads as "we tried and were
+    # refused", which is a statement about the client's accounts; the run never
+    # attempted a logon at all.
+    if m.get('creds_offered', True):
+        cov.append(('Accepted the supplied credentials',
+                    f"{m['auth_ok']} ({auth_pct})",
+                    'Hosts with authenticated configuration data.'))
+        cov.append(('Rejected the supplied credentials', m['auth_fail'],
+                    'Assessed by unauthenticated network checks only.'))
+        cov.append(('Locked the assessment account out', m['locked_out'],
+                    'Repeated rejected logons; coverage understated as a result.'))
+    else:
+        cov.append(('Credentialed assessment', 'Not assessed',
+                    'No logon was attempted, so nothing was refused.'))
     cov.append(('Live but no SMB channel', m['no_smb'],
                 'Outside the credentialed stage by construction.'))
     # Both of these were hardcoded: the patch row always read "0 (0%)" with
@@ -188,26 +196,42 @@ def narratives(m, profile, org=ORG):
     # directory where authentication succeeded; with neither, naming "an
     # unrecorded authority" and then blaming other directories asserts a cause
     # the evidence does not carry. See write_readme() for the the client case.
-    if m['authorities']:
-        directory_clause = (
-            f"The supplied credentials belong to "
-            f"{', '.join(m['authorities'])}. Hosts that authenticate against "
-            f"any other directory could not be assessed with credentials "
-            f"regardless of their configuration, and ")
+    if not m.get('creds_offered', True):
+        # Nothing was offered, so nothing was refused, nothing was locked out
+        # and no collection was blocked. Every clause below presupposes an
+        # attempt, and together they sent one client to diagnose a service
+        # account that had never been used.
+        directory_clause = ''
+        credentialed_narrative = (
+            f"Coverage determines how much of this report can be relied on. "
+            f"No credentialed logon was attempted against any of the {live} "
+            f"live host(s), so the credentialed stage did not run rather than "
+            f"running and being refused. Nothing here reflects configuration, "
+            f"patch state or local privilege on any host, and that is an "
+            f"absence of measurement rather than a clean result. ")
     else:
-        directory_clause = (
-            f"No directory accepted the credentials, so the account's own "
-            f"directory is not evidenced here and the failures cannot be "
-            f"attributed to directory membership; each host refused the "
-            f"account against the directory it reported itself. ")
+        if m['authorities']:
+            directory_clause = (
+                f"The supplied credentials belong to "
+                f"{', '.join(m['authorities'])}. Hosts that authenticate against "
+                f"any other directory could not be assessed with credentials "
+                f"regardless of their configuration, and ")
+        else:
+            directory_clause = (
+                f"No directory accepted the credentials, so the account's own "
+                f"directory is not evidenced here and the failures cannot be "
+                f"attributed to directory membership; each host refused the "
+                f"account against the directory it reported itself. ")
+        credentialed_narrative = (
+            f"Coverage determines how much of this report can be relied on. The "
+            f"credentialed stage reached {m['auth_ok']} of {live} live hosts "
+            f"({auth_pct}). " + directory_clause +
+            f"{m['locked_out']} host(s) locked the assessment account out during "
+            f"the attempt. Windows patch-level enumeration produced no data at all, "
+            f"so nothing in this report reflects a comparison against the installed "
+            f"hotfix list. ")
     coverage_narrative = (
-        f"Coverage determines how much of this report can be relied on. The "
-        f"credentialed stage reached {m['auth_ok']} of {live} live hosts "
-        f"({auth_pct}). " + directory_clause +
-        f"{m['locked_out']} host(s) locked the assessment account out during "
-        f"the attempt. Windows patch-level enumeration produced no data at all, "
-        f"so nothing in this report reflects a comparison against the installed "
-        f"hotfix list. "
+        credentialed_narrative
         + ("Service CVE findings are derived from the version each service "
            "advertises and require host-level confirmation before remediation "
            "is scheduled."
@@ -368,11 +392,24 @@ def _priorities(m):
             'inventory, no CVE data and no end-of-life determination for any '
             'address in scope. Nothing here should be read as evidence that '
             'the estate is free of known vulnerabilities.')
-    out.append(
-        'Restore Windows patch-level enumeration. systeminfo collection was '
-        'blocked on every host, so no finding in this report reflects the '
-        'installed hotfix list. Until that is fixed the patch posture of the '
-        'estate is unmeasured.')
+    # "Blocked" asserts an obstruction that was observed. With no credential
+    # supplied nothing was sent, so nothing was blocked, and a client reading
+    # this opens a firewall or WMI ticket for a probe that never left the
+    # scanner.
+    if m.get('creds_offered', True):
+        out.append(
+            'Restore Windows patch-level enumeration. systeminfo collection was '
+            'blocked on every host, so no finding in this report reflects the '
+            'installed hotfix list. Until that is fixed the patch posture of the '
+            'estate is unmeasured.')
+    else:
+        out.append(
+            'Decide whether a credentialed assessment is wanted. None was '
+            'attempted here, so patch state, configuration and local '
+            'privilege are unmeasured across the whole scope -- not clean, '
+            'unmeasured. An external assessment is the right shape for "what '
+            'can be reached from the internet" and the wrong shape for "is '
+            'this estate patched".')
     if m['unconfirmed_matches']:
         out.append(
             f"Confirm installed builds for the {m['unconfirmed_matches']} "
@@ -465,6 +502,12 @@ def run(scope, root, kb_dir, outdir, stamp,
     ctx['top_hosts'] = m['hosts_with_findings']
     ctx['all_hosts'] = m['live_hosts']
     ctx['unassessed_hosts'] = m['unassessed_hosts']
+    # What was actually tried against them. The internal run probes ICMP
+    # plus 445/3389/22; the external one sweeps the scope's own range.
+    ctx['unassessed_reason'] = (
+        'No response on any port in the scanned range'
+        if os.path.exists(os.path.join(raw_dir, 'check-state.txt'))
+        else 'No response to ICMP echo or TCP SYN on 445, 3389, 22')
     ctx['service_rows'] = [h for h in sorted(m['live_hosts'],
                                              key=lambda x: M.ipkey(x['ip']))
                            if h['ports']]
@@ -566,8 +609,8 @@ def main():
 README = """# {org} - Vulnerability Assessment deliverables ({scope_label})
 
 {prepared_by}
-Generated on {generated} from the raw scan evidence in `{raw_name}/`. These four files mirror the deliverable set produced
-by the external authenticated VA, so they can be read side by side.
+Generated on {generated} from the raw scan evidence in `{raw_name}/`.
+{profile_line}
 
 | File | Purpose |
 | --- | --- |
@@ -584,9 +627,7 @@ by the external authenticated VA, so they can be read side by side.
 | Responded to discovery | {live} |
 | Did not respond | {no_response} |
 | Exposed an SMB service | {smb_hosts} |
-| Accepted the supplied credentials | {auth_ok} |
-| Locked the assessment account out | {locked_out} |
-| Web services identified | {web_hosts} |
+{credential_rows}| Web services identified | {web_hosts} |
 | Findings recorded | {total} weaknesses ({high} high, {medium} medium, {low} low) |
 | Also recorded | {inventory_total} attack-surface inventory entries, {coverage_total} coverage and process statements |
 | Distinct CVEs | {cve_cell} |
@@ -606,9 +647,7 @@ scale, which is the same convention the external VA report used.
 
 ## Limits you must carry into any decision
 
-1. Windows patch-level enumeration produced no data. systeminfo collection was
-   blocked on every host, so nothing here reflects the installed hotfix list.
-{cve_limit}3. Credentialed coverage was {auth_pct} of live hosts. {coverage_note}{noverdict_note}
+{patch_limit}{cve_limit}3. Credentialed coverage was {auth_pct} of live hosts. {coverage_note}{noverdict_note}
 4. {no_response} supplied address(es) never responded and were not assessed at
    all.{no_response_note} Confirm they are genuinely decommissioned.
 {retest_limit}
@@ -622,7 +661,20 @@ def write_readme(path, ctx, m, names, generated,
                  raw_name='kameki-raw-<date>', org=ORG,
                  n_assertions=0):
     auth_pct = pct(m['auth_ok'], m['live'])
-    if m['auth_ok'] == 0:
+    # The whole block below explains WHY a credential did not work. With none
+    # supplied there is no why: the stage did not run. Saying "every attempt
+    # was refused ... the account appears to be wrong, disabled, expired" of a
+    # logon nobody attempted sends the client to fix an account that was never
+    # used, and it is the sentence a reader trusts most because it sounds
+    # diagnostic.
+    if not m.get('creds_offered', True):
+        note = ('No credentialed logon was attempted against any host, so '
+                'this scope is unauthenticated in substance and nothing was '
+                'refused. Nothing here reflects configuration, patch state '
+                'or local privilege on any host. That is an absence of '
+                'measurement, not a clean result, and it must not be read as '
+                'the hosts having been checked and found sound.')
+    elif m['auth_ok'] == 0:
         # Why nothing authenticated is only knowable when the credential's own
         # directory is known. With nothing authenticated anywhere and no UPN
         # suffix recorded, m['authorities'] is empty and a directory
@@ -733,9 +785,31 @@ def write_readme(path, ctx, m, names, generated,
         retest_limit = ''
         retest_row = ''
     with open(path, 'w', encoding='utf-8') as fh:
+        offered = m.get('creds_offered', True)
+        profile_line = (
+            'These four files mirror the deliverable set produced by the\n'
+            'credentialed internal VA, so they can be read side by side.'
+            if offered else
+            'This is an unauthenticated assessment: no credentialed logon was\n'
+            'attempted, so it records what the estate exposes, not what is\n'
+            'installed on it.')
+        credential_rows = (
+            '| Accepted the supplied credentials | %s |\n'
+            '| Locked the assessment account out | %s |\n'
+            % (m['auth_ok'], m['locked_out']) if offered else
+            '| Credentialed assessment | Not assessed - no logon attempted |\n')
+        patch_limit = (
+            '1. Windows patch-level enumeration produced no data. systeminfo '
+            'collection was\n   blocked on every host, so nothing here reflects '
+            'the installed hotfix list.\n' if offered else
+            '1. Patch state, configuration and local privilege are unmeasured '
+            'across the\n   whole scope. No credentialed logon was attempted, so '
+            'nothing was\n   collected from inside any host. That is an absence '
+            'of measurement,\n   not a clean result.\n')
         fh.write(README.format(
             org=org, scope_label=ctx['scope_label'], generated=generated,
-            raw_name=raw_name,
+            raw_name=raw_name, profile_line=profile_line,
+            credential_rows=credential_rows, patch_limit=patch_limit,
             retest_limit=retest_limit, retest_row=retest_row,
             no_response_note=no_response_note,
             cve_cell=cve_cell, cve_inst_cell=cve_inst_cell,
