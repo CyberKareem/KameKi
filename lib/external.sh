@@ -137,6 +137,11 @@ ext_scope(){
         done
   else
     warn "dnsx absent: resolution falls back to the system resolver"
+    # The fallback returns addresses but does not follow CNAME chains, so the
+    # dangling-name check above never runs and takeover-candidates.txt stays
+    # empty. An empty file reads as "looked and found none"; record that the
+    # check did not happen, or the whole class is absent without explanation.
+    ext_state tooling scope not-assessed "dnsx is not installed, so names resolved through the system resolver, CNAME chains were not followed, and no subdomain-takeover candidate was looked for anywhere in this scope"
     while read -r a; do
       ip=$(getent hosts "$a" 2>/dev/null | awk '{print $1; exit}')
       [ -n "$ip" ] && printf '%s\t%s\n' "$a" "$ip"
@@ -173,6 +178,13 @@ ext_scope(){
   if have cdncheck; then
     cdncheck -silent -resp -i "$RAW/resolved-ips.txt" </dev/null 2>/dev/null > "$RAW/cdncheck.txt" || true
     awk 'NF>1{print $1"\t"$2}' "$RAW/cdncheck.txt" 2>/dev/null | sort -u > "$RAW/cdn-fronted.txt"
+  else
+    # cdn-fronted.txt stays empty, which is indistinguishable from "no address
+    # is behind a provider". The origin-direct probe below is gated on that
+    # file, so it does not run either, and the highest value finding an
+    # external assessment produces cannot be reached. Say so in the evidence.
+    warn "cdncheck absent: no provider attribution, and the origin probe cannot run"
+    ext_state tooling scope not-assessed "cdncheck is not installed, so no address was attributed to a content delivery or scrubbing provider, and the origin-direct reachability probe that depends on that attribution did not run against any address in this scope"
   fi
   while read -r ip; do
     [ -z "$ip" ] && continue

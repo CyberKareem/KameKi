@@ -119,7 +119,16 @@ ext_tls(){
         fi
       done < "$RAW/tls-endpoints.txt"
     elif [ -s "$RAW/tls-endpoints.txt" ]; then
-      warn "testssl.sh absent: TLS detail comes from tlsx only"
+      # "comes from tlsx only" is true only when tlsx is there. With neither
+      # tool the stage still prints its endpoint count, so the report shows
+      # TLS endpoints with nothing behind them and a warning that named a
+      # source that also did not run.
+      if have tlsx; then
+        warn "testssl.sh absent: TLS detail comes from tlsx only"
+      else
+        warn "neither tlsx nor testssl.sh: NO TLS endpoint was assessed"
+        ext_state tooling scope not-assessed "neither tlsx nor testssl.sh is installed, so the endpoints listed as speaking TLS had no certificate, protocol version or cipher suite examined at all"
+      fi
     fi
     mark_done exttls
   fi
