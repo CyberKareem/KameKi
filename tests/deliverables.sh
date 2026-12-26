@@ -150,8 +150,9 @@ PY
 
 # A branding file that sits beside its logo names it relatively. Resolving
 # that against the working directory would find nothing during a run, because
-# the working directory is wherever --out pointed -- and the cover would come
-# out unmarked without saying why. It resolves against the branding file.
+# kameki.sh runs the generator with ( cd "$REPORT_DIR" && python3 generate.py )
+# -- the working directory is the installation's report/ -- and the cover would
+# come out unmarked without saying why. It resolves against the branding file.
 python3 - <<'PY' && ok "a relative logo resolves against the branding file" \
   || no "a relative logo resolves against the branding file" "beside it" elsewhere
 import importlib, json, os, sys, tempfile
@@ -195,13 +196,30 @@ _nb=0
 for _b in branding/*/branding.json; do
   [ -f "$_b" ] || continue
   _nb=$((_nb+1))
-  KAMEKI_BRANDING="$_b" python3 - <<'PY' && ok "shipped branding resolves its mark" "$_b" \
+  # Load it the way the real run does: an ABSOLUTE path (build_deliverables
+  # anchors it) read from the generator's own working directory, report/,
+  # which is the one directory the earlier version of this check never used.
+  # Checking the mark with exists() would pass a truncated or placeholder
+  # file, so the image is decoded.
+  KAMEKI_BRANDING="$PWD/$_b" python3 - <<'PY' && ok "shipped branding resolves its mark" "$_b" \
     || no "shipped branding resolves its mark" "$_b" unresolved
 import os, sys
-sys.path.insert(0, os.path.abspath('report'))
+report = os.path.abspath('report')
+sys.path.insert(0, report)
+os.chdir(report)                      # exactly what kameki.sh:1406 does
 import branding
-sys.exit(0 if branding.LOGO and os.path.exists(branding.LOGO)
-         and branding.FIRM and branding.CONTACT_EMAIL else 1)
+if not (branding.FIRM and branding.CONTACT_EMAIL and branding.LOGO
+        and os.path.isfile(branding.LOGO)):
+    sys.exit(1)
+try:
+    from PIL import Image
+    Image.open(branding.LOGO).verify()
+except ImportError:
+    pass                              # Pillow absent: the four-file output is
+                                      # disabled anyway, doctor says so
+except Exception:
+    sys.exit(1)
+sys.exit(0)
 PY
 done
 [ "$_nb" -gt 0 ] && ok "a branding set ships to be checked" "$_nb" \

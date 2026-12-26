@@ -85,15 +85,20 @@ def _resolve_logo(logo, branding_path):
     one machine's home directory ends up in a file that may be shared.
 
     A relative name is resolved against the branding file's own directory and
-    never against the working directory: during a run the working directory is
-    wherever --out pointed, which is not where the logo is.
+    never against the working directory: kameki.sh runs this generator with
+    ( cd "$REPORT_DIR" && python3 generate.py ... ), so the working directory
+    during a run is the installation's report/ directory, which is neither
+    where the operator was standing nor where the logo is.
     """
     logo = os.path.expanduser(logo)
     if not os.path.isabs(logo):
         logo = os.path.join(os.path.dirname(os.path.abspath(branding_path)),
                             logo)
     logo = os.path.normpath(logo)
-    if not os.path.exists(logo):
+    # isfile, not exists: a directory exists, passes an exists() guard, and
+    # then fails inside ImageReader, which _logo() swallows -- so the mark
+    # vanishes with the one message that would have explained it suppressed.
+    if not os.path.isfile(logo):
         # The cover draws no logo it cannot find. Said nothing, a missing file
         # is indistinguishable from having chosen not to carry a mark, and the
         # operator discovers it by looking at a finished client PDF.
