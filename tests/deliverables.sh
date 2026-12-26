@@ -128,8 +128,11 @@ echo
 echo "identity is configuration, not source"
 grep -q 'branding.LOGO' report/kameki_pdf.py \
   && ok "the logo comes from branding" || no "the logo comes from branding" yes no
-LOGOS=$(find report/assets -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
-eq "no logo image ships" 0 "$LOGOS"
+# A mark does ship, under branding/, and that is fine because it is opt-in.
+# What must stay true is that the generator itself carries none, so no clone
+# emits an identity it was not pointed at.
+LOGOS=$(find report -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
+eq "no logo ships inside the generator" 0 "$LOGOS"
 # Selawik is Microsoft's metric-compatible Segoe UI substitute under the SIL
 # Open Font License, which permits redistribution; the licence ships with it.
 [ -f report/assets/fonts/LICENSE-Selawik.txt ] \
@@ -144,6 +147,56 @@ import importlib, branding
 importlib.reload(branding)
 sys.exit(0 if not branding.FIRM and not branding.CONTACT_EMAIL and not branding.LOGO else 1)
 PY
+
+# A branding file that sits beside its logo names it relatively. Resolving
+# that against the working directory would find nothing during a run, because
+# the working directory is wherever --out pointed -- and the cover would come
+# out unmarked without saying why. It resolves against the branding file.
+python3 - <<'PY' && ok "a relative logo resolves against the branding file" \
+  || no "a relative logo resolves against the branding file" "beside it" elsewhere
+import importlib, json, os, sys, tempfile
+sys.path.insert(0, os.path.abspath('report'))
+home = tempfile.mkdtemp()
+open(os.path.join(home, 'mark.png'), 'wb').close()
+with open(os.path.join(home, 'b.json'), 'w') as fh:
+    json.dump({'logo': 'mark.png'}, fh)
+os.environ['KAMEKI_BRANDING'] = os.path.join(home, 'b.json')
+os.chdir(tempfile.mkdtemp())        # a working directory that is neither
+import branding
+importlib.reload(branding)
+sys.exit(0 if branding.LOGO == os.path.join(home, 'mark.png') else 1)
+PY
+
+# A logo named but absent used to be silent, so an operator found out by
+# looking at a finished client PDF.
+python3 - <<'PY' && ok "a logo that is not there is reported" \
+  || no "a logo that is not there is reported" reported silent
+import importlib, io, json, os, sys, tempfile
+from contextlib import redirect_stdout
+sys.path.insert(0, os.path.abspath('report'))
+d = tempfile.mkdtemp()
+with open(os.path.join(d, 'b.json'), 'w') as fh:
+    json.dump({'logo': 'absent.png'}, fh)
+os.environ['KAMEKI_BRANDING'] = os.path.join(d, 'b.json')
+buf = io.StringIO()
+with redirect_stdout(buf):      # the import loads it; the reload re-runs it
+    import branding
+    importlib.reload(branding)
+sys.exit(0 if 'logo not found' in buf.getvalue() else 1)
+PY
+
+# The set that ships has to work from a clone, or it is decoration.
+for _b in branding/*/branding.json; do
+  [ -f "$_b" ] || continue
+  KAMEKI_BRANDING="$_b" python3 - <<'PY' && ok "shipped branding resolves its mark" "$_b" \
+    || no "shipped branding resolves its mark" "$_b" unresolved
+import os, sys
+sys.path.insert(0, os.path.abspath('report'))
+import branding
+sys.exit(0 if branding.LOGO and os.path.exists(branding.LOGO)
+         and branding.FIRM and branding.CONTACT_EMAIL else 1)
+PY
+done
 
 echo
 echo "redaction cannot be skipped"

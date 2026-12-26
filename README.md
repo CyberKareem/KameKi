@@ -467,13 +467,34 @@ export KAMEKI_BRANDING=~/branding.json
 {
   "firm": "Acme Security",
   "contact_email": "reports@acme.example",
-  "logo": "~/brand/acme-logo.png",
+  "logo": "acme-logo.png",
   "brand_dark": "#101820",
   "brand_accent": "#0066CC"
 }
 ```
 
-The cover is light, so a mark with pale lettering needs a dark version.
+`logo` may be relative, and then resolves against the directory holding the
+branding file rather than the working directory, which during a run is
+wherever `--out` pointed. Keeping the file and the mark in one directory means
+the pair survives a clone to any path, and no absolute path out of one
+machine's home directory ends up in a file you may share. An absolute path and
+a leading `~` both still work.
+
+A ready-made set ships under `branding/`, so a fresh clone can produce branded
+files without assembling one:
+
+```bash
+./kameki.sh external --branding branding/ejabi/branding.json ...
+```
+
+Nothing in `branding/` is a default: a clone that passes no branding file
+still emits no firm name, no address and no mark. The identity in
+`branding/ejabi` is Ejabi's — copy the directory, replace the mark and the
+address, and point `--branding` at your own.
+
+The cover is light, so a mark with pale lettering needs a dark version. If the
+file named by `logo` is not there, the build says so and the cover carries no
+mark; it does not fail.
 
 Text is set in Selawik, Microsoft's metric-compatible substitute for Segoe UI,
 under the SIL Open Font License, which permits embedding. The workbook asks
