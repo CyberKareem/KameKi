@@ -186,8 +186,15 @@ sys.exit(0 if 'logo not found' in buf.getvalue() else 1)
 PY
 
 # The set that ships has to work from a clone, or it is decoration.
+#
+# A for-loop over a glob that matches nothing runs zero times, and a suite
+# whose assertion never executed still prints PASS at the bottom. That is the
+# same shape as the -f-with-a-glob defect this file already carries a lesson
+# about: a check that can silently not run certifies nothing. So count them.
+_nb=0
 for _b in branding/*/branding.json; do
   [ -f "$_b" ] || continue
+  _nb=$((_nb+1))
   KAMEKI_BRANDING="$_b" python3 - <<'PY' && ok "shipped branding resolves its mark" "$_b" \
     || no "shipped branding resolves its mark" "$_b" unresolved
 import os, sys
@@ -197,6 +204,28 @@ sys.exit(0 if branding.LOGO and os.path.exists(branding.LOGO)
          and branding.FIRM and branding.CONTACT_EMAIL else 1)
 PY
 done
+[ "$_nb" -gt 0 ] && ok "a branding set ships to be checked" "$_nb" \
+  || no "a branding set ships to be checked" "at least one" 0
+
+# The generator runs from report/, so a RELATIVE branding path -- which is what
+# anyone standing in the repository types, and what the README shows -- would
+# be looked for under report/ and not found, and the client files would build
+# unbranded. build_deliverables anchors it against $PWD first. Run the shipped
+# line itself rather than a copy of it, so this cannot pass against a
+# re-implementation that has drifted from the script.
+_line=$(grep -F 'KAMEKI_BRANDING="$PWD/$KAMEKI_BRANDING"' kameki.sh | head -1)
+if [ -z "$_line" ]; then
+  no "a relative branding path is anchored to the operator's \$PWD" present absent
+else
+  _got=$(cd "$(mktemp -d)" && KAMEKI_BRANDING=brand/b.json \
+         bash -c "$_line"'; printf "%s|%s" "$PWD" "$KAMEKI_BRANDING"')
+  eq "a relative branding path is anchored to the operator's \$PWD" \
+     "${_got%%|*}/brand/b.json" "${_got#*|}"
+  # And an absolute one is left exactly as given.
+  _got=$(cd "$(mktemp -d)" && KAMEKI_BRANDING=/opt/brand/b.json \
+         bash -c "$_line"'; printf %s "$KAMEKI_BRANDING"')
+  eq "an absolute branding path is left alone" "/opt/brand/b.json" "$_got"
+fi
 
 echo
 echo "redaction cannot be skipped"
