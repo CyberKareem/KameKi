@@ -117,6 +117,11 @@ COVERAGE_BY_CHECK = {
     'origin': 'asset-inventory-external-surface',
     'cloud': 'credentialed-coverage-gap-external',
     'http': 'asset-inventory-external-surface',
+    # A check that produced nothing because its tool is not on the host. The
+    # loop below drops any check name missing from this table, so a stage that
+    # records a gap under an unmapped name is recorded and then discarded --
+    # which is the write-only failure this whole file exists to avoid.
+    'tooling': 'check-not-run-tool-absent',
 }
 
 

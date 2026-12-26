@@ -234,6 +234,43 @@ def main():
             if 'whether or not' in ca else \
             no('it stands whether or not more was found', 'present', 'absent')
 
+        print('\nevery gap the scanner records reaches the report')
+        # ext_state writes a line per asset per check; _coverage turns the
+        # not-assessed ones into rows, but only for check names present in
+        # COVERAGE_BY_CHECK -- it does `kb = COVERAGE_BY_CHECK.get(check)`
+        # and then `continue`. So a stage that records a gap under a name
+        # nobody mapped writes it to the evidence and the report drops it,
+        # which is the write-only failure that once told a client three live
+        # hosts were decommissioned. This is the check that it cannot recur.
+        import re as _re
+        emitted = set()
+        for sh in sorted(glob.glob(os.path.join(ROOT, 'lib', '*.sh'))):
+            body = io.open(sh, encoding='utf-8').read()
+            for m in _re.finditer(r'ext_state\s+([a-z]+)\s+\S+\s+not-assessed',
+                                  body):
+                emitted.add(m.group(1))
+        eq('at least one gap-recording call was found', True, len(emitted) > 0)
+        unmapped = sorted(c for c in emitted if c not in X.COVERAGE_BY_CHECK)
+        eq('every not-assessed check name is mapped to an entry', [], unmapped)
+        unknown = sorted(set(X.COVERAGE_BY_CHECK.values()) - kb_ids)
+        eq('every mapped entry exists in the knowledge base', [], unknown)
+
+        print('\na check that did not run because its tool is absent')
+        td = tempfile.mkdtemp(dir=d)
+        with io.open(os.path.join(td, 'check-state.txt'), 'w',
+                     encoding='utf-8') as fh:
+            fh.write('tooling\tscope\tnot-assessed\tcdncheck is not installed\n')
+            fh.write('tooling\tscope\tnot-assessed\tdnsx is not installed\n')
+            fh.write('tooling\tscope\tdone\tthis one is not a gap\n')
+        trows = X.detect({}, {}, {}, {}, 'engagement', '2026-12-26', raw_dir=td)
+        tool_rows = [r for r in trows
+                     if r['kb_id'] == 'check-not-run-tool-absent']
+        eq('one row per absent tool', 2, len(tool_rows))
+        eq('a completed check produces no gap row', 0,
+           len([r for r in trows if 'not a gap' in r['detection_result']]))
+        said = ' '.join(r['detection_result'] for r in tool_rows)
+        eq('the row names the tool', True, 'cdncheck' in said and 'dnsx' in said)
+
         print('\nno credential value appears in any detection result')
         leaked = [r['kb_id'] for r in recs
                   if 'password' in r['detection_result'].lower()
