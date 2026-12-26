@@ -1364,6 +1364,15 @@ build_deliverables(){
   case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
   mkdir -p "$out"
 
+  # The same hazard, and the same fix, for the two files the generator reads
+  # by environment. Both are resolved inside REPORT_DIR, so a relative path --
+  # which is what --branding branding/ejabi/branding.json is, and what anyone
+  # standing in the repository would naturally type -- is looked for under
+  # report/ and not found. The report then builds unbranded, or with no
+  # reconciliation, from a path the operator watched the tool accept.
+  case "${KAMEKI_BRANDING:-}" in '' | /*) ;; *) KAMEKI_BRANDING="$PWD/$KAMEKI_BRANDING"; export KAMEKI_BRANDING ;; esac
+  case "${KAMEKI_EXPECTED:-}" in '' | /*) ;; *) KAMEKI_EXPECTED="$PWD/$KAMEKI_EXPECTED"; export KAMEKI_EXPECTED ;; esac
+
   # generate.py expects <root>/<scope>/<raw-name>/ and targets-<scope>.txt
   # beside the knowledge base, so a staging tree is built rather than
   # teaching it a second layout.
