@@ -22,12 +22,18 @@ That shape matches a great deal of ordinary vocabulary too, which is the price
 of it matching every hostname. The vocabulary is enumerated below rather than
 matched by prefix, because a prefix rule is what let three of them through.
 
-Scope: report/kb/*.json and report/*.py -- everywhere prose about an estate
-gets written. That is a reasoned scope, not a forgotten one: all fourteen
-leaked names were in those files, and the shell and test sources carry code
-identifiers rather than prose. What leaked from kameki.sh and tests/ was
-addresses, and the private-address rule in deliverables.sh has no exceptions
-and covers every tracked file.
+Scope: report/kb/*.json, report/*.py and branding/ -- everywhere prose about
+an estate gets written, plus the one place a NAME is written on purpose. That
+is a reasoned scope, not a forgotten one: all fourteen leaked names were in
+those files, and the shell and test sources carry code identifiers rather than
+prose. What leaked from kameki.sh and tests/ was addresses, and the
+private-address rule in deliverables.sh has no exceptions and covers every
+tracked file.
+
+branding/ is in scope because a branding file exists to carry a firm name and
+an address, and the obvious mistake is to commit one naming a client instead
+of the assessor. A directory whose whole purpose is identifiers is the last
+place to leave unscanned.
 
 What this still cannot do, stated so nobody reads a pass as more than it is:
 
@@ -143,6 +149,7 @@ def tracked():
            if not f.endswith(SKIP_EXT) and f not in SKIP_PATHS]
     return [f for f in out
             if f.startswith('report/kb/') or
+            f.startswith('branding/') or
             (f.startswith('report/') and f.endswith('.py'))]
 
 

@@ -12,7 +12,7 @@ Point KAMEKI_BRANDING at a JSON file to override any of the values below:
     {
       "firm":          "Acme Security",
       "contact_email": "reports@acme.example",
-      "logo":          "~/brand/acme-logo.png",
+      "logo":          "acme-logo.png",
       "brand_dark":    "#101820",
       "brand_accent":  "#0066CC"
     }
@@ -20,6 +20,14 @@ Point KAMEKI_BRANDING at a JSON file to override any of the values below:
 Every key is optional. The defaults produce an unbranded report with no logo
 and a neutral palette, which is the right output for someone who has just
 cloned this and wants to see it work.
+
+"logo" may be relative, and then resolves against the directory holding the
+branding file, so the two travel together. An absolute path and a leading ~
+both still work.
+
+branding/ is where a ready-made set may sit in the tree. Nothing there is a
+default: it applies only when --branding or KAMEKI_BRANDING names it, and the
+identity in it belongs to whoever put it there.
 
 The logo is drawn on a light cover, so a mark with light-coloured lettering
 needs a dark version. Transparency is honoured; a solid white background will
@@ -65,8 +73,37 @@ def _load():
             if k in cfg and isinstance(v, str):
                 cfg[k] = v
     if cfg['logo']:
-        cfg['logo'] = os.path.expanduser(cfg['logo'])
+        cfg['logo'] = _resolve_logo(cfg['logo'], path)
     return cfg
+
+
+def _resolve_logo(logo, branding_path):
+    """Where the mark actually is, given where the branding file is.
+
+    A branding file that sits beside its logo should name it relatively. The
+    pair then survives being cloned to any path, and no absolute path out of
+    one machine's home directory ends up in a file that may be shared.
+
+    A relative name is resolved against the branding file's own directory and
+    never against the working directory: kameki.sh runs this generator with
+    ( cd "$REPORT_DIR" && python3 generate.py ... ), so the working directory
+    during a run is the installation's report/ directory, which is neither
+    where the operator was standing nor where the logo is.
+    """
+    logo = os.path.expanduser(logo)
+    if not os.path.isabs(logo):
+        logo = os.path.join(os.path.dirname(os.path.abspath(branding_path)),
+                            logo)
+    logo = os.path.normpath(logo)
+    # isfile, not exists: a directory exists, passes an exists() guard, and
+    # then fails inside ImageReader, which _logo() swallows -- so the mark
+    # vanishes with the one message that would have explained it suppressed.
+    if not os.path.isfile(logo):
+        # The cover draws no logo it cannot find. Said nothing, a missing file
+        # is indistinguishable from having chosen not to carry a mark, and the
+        # operator discovers it by looking at a finished client PDF.
+        print(f'  branding logo not found, the cover will carry none: {logo}')
+    return logo
 
 
 BRANDING = _load()

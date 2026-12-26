@@ -128,8 +128,11 @@ echo
 echo "identity is configuration, not source"
 grep -q 'branding.LOGO' report/kameki_pdf.py \
   && ok "the logo comes from branding" || no "the logo comes from branding" yes no
-LOGOS=$(find report/assets -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
-eq "no logo image ships" 0 "$LOGOS"
+# A mark does ship, under branding/, and that is fine because it is opt-in.
+# What must stay true is that the generator itself carries none, so no clone
+# emits an identity it was not pointed at.
+LOGOS=$(find report -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
+eq "no logo ships inside the generator" 0 "$LOGOS"
 # Selawik is Microsoft's metric-compatible Segoe UI substitute under the SIL
 # Open Font License, which permits redistribution; the licence ships with it.
 [ -f report/assets/fonts/LICENSE-Selawik.txt ] \
@@ -144,6 +147,103 @@ import importlib, branding
 importlib.reload(branding)
 sys.exit(0 if not branding.FIRM and not branding.CONTACT_EMAIL and not branding.LOGO else 1)
 PY
+
+# A branding file that sits beside its logo names it relatively. Resolving
+# that against the working directory would find nothing during a run, because
+# kameki.sh runs the generator with ( cd "$REPORT_DIR" && python3 generate.py )
+# -- the working directory is the installation's report/ -- and the cover would
+# come out unmarked without saying why. It resolves against the branding file.
+python3 - <<'PY' && ok "a relative logo resolves against the branding file" \
+  || no "a relative logo resolves against the branding file" "beside it" elsewhere
+import importlib, json, os, sys, tempfile
+sys.path.insert(0, os.path.abspath('report'))
+home = tempfile.mkdtemp()
+open(os.path.join(home, 'mark.png'), 'wb').close()
+with open(os.path.join(home, 'b.json'), 'w') as fh:
+    json.dump({'logo': 'mark.png'}, fh)
+os.environ['KAMEKI_BRANDING'] = os.path.join(home, 'b.json')
+os.chdir(tempfile.mkdtemp())        # a working directory that is neither
+import branding
+importlib.reload(branding)
+sys.exit(0 if branding.LOGO == os.path.join(home, 'mark.png') else 1)
+PY
+
+# A logo named but absent used to be silent, so an operator found out by
+# looking at a finished client PDF.
+python3 - <<'PY' && ok "a logo that is not there is reported" \
+  || no "a logo that is not there is reported" reported silent
+import importlib, io, json, os, sys, tempfile
+from contextlib import redirect_stdout
+sys.path.insert(0, os.path.abspath('report'))
+d = tempfile.mkdtemp()
+with open(os.path.join(d, 'b.json'), 'w') as fh:
+    json.dump({'logo': 'absent.png'}, fh)
+os.environ['KAMEKI_BRANDING'] = os.path.join(d, 'b.json')
+buf = io.StringIO()
+with redirect_stdout(buf):      # the import loads it; the reload re-runs it
+    import branding
+    importlib.reload(branding)
+sys.exit(0 if 'logo not found' in buf.getvalue() else 1)
+PY
+
+# The set that ships has to work from a clone, or it is decoration.
+#
+# A for-loop over a glob that matches nothing runs zero times, and a suite
+# whose assertion never executed still prints PASS at the bottom. That is the
+# same shape as the -f-with-a-glob defect this file already carries a lesson
+# about: a check that can silently not run certifies nothing. So count them.
+_nb=0
+for _b in branding/*/branding.json; do
+  [ -f "$_b" ] || continue
+  _nb=$((_nb+1))
+  # Load it the way the real run does: an ABSOLUTE path (build_deliverables
+  # anchors it) read from the generator's own working directory, report/,
+  # which is the one directory the earlier version of this check never used.
+  # Checking the mark with exists() would pass a truncated or placeholder
+  # file, so the image is decoded.
+  KAMEKI_BRANDING="$PWD/$_b" python3 - <<'PY' && ok "shipped branding resolves its mark" "$_b" \
+    || no "shipped branding resolves its mark" "$_b" unresolved
+import os, sys
+report = os.path.abspath('report')
+sys.path.insert(0, report)
+os.chdir(report)                      # exactly what kameki.sh:1406 does
+import branding
+if not (branding.FIRM and branding.CONTACT_EMAIL and branding.LOGO
+        and os.path.isfile(branding.LOGO)):
+    sys.exit(1)
+try:
+    from PIL import Image
+    Image.open(branding.LOGO).verify()
+except ImportError:
+    pass                              # Pillow absent: the four-file output is
+                                      # disabled anyway, doctor says so
+except Exception:
+    sys.exit(1)
+sys.exit(0)
+PY
+done
+[ "$_nb" -gt 0 ] && ok "a branding set ships to be checked" "$_nb" \
+  || no "a branding set ships to be checked" "at least one" 0
+
+# The generator runs from report/, so a RELATIVE branding path -- which is what
+# anyone standing in the repository types, and what the README shows -- would
+# be looked for under report/ and not found, and the client files would build
+# unbranded. build_deliverables anchors it against $PWD first. Run the shipped
+# line itself rather than a copy of it, so this cannot pass against a
+# re-implementation that has drifted from the script.
+_line=$(grep -F 'KAMEKI_BRANDING="$PWD/$KAMEKI_BRANDING"' kameki.sh | head -1)
+if [ -z "$_line" ]; then
+  no "a relative branding path is anchored to the operator's \$PWD" present absent
+else
+  _got=$(cd "$(mktemp -d)" && KAMEKI_BRANDING=brand/b.json \
+         bash -c "$_line"'; printf "%s|%s" "$PWD" "$KAMEKI_BRANDING"')
+  eq "a relative branding path is anchored to the operator's \$PWD" \
+     "${_got%%|*}/brand/b.json" "${_got#*|}"
+  # And an absolute one is left exactly as given.
+  _got=$(cd "$(mktemp -d)" && KAMEKI_BRANDING=/opt/brand/b.json \
+         bash -c "$_line"'; printf %s "$KAMEKI_BRANDING"')
+  eq "an absolute branding path is left alone" "/opt/brand/b.json" "$_got"
+fi
 
 echo
 echo "redaction cannot be skipped"
