@@ -303,8 +303,14 @@ def build(scope_dir, raw_dir, supplied_targets, kb, aliases, fallbacks,
 
     findings += D.cve_findings(svc, hostname_of, os_of)
     cve_inventory = D.cve_instances(svc, hostname_of)
-    findings += D.nuclei_findings(nuclei, hostname_of, os_of,
-                                 suppress=suppress_nuclei)
+    # The external module emits these itself, severity-aware: an info-level
+    # template becomes a disclosure, not a vulnerability. Running this one
+    # too emitted every nuclei row a SECOND time, as a MEDIUM asserting 'a
+    # nuclei template carrying a CVE identifier matched this service' --
+    # three fabricated mediums from three info-level matches carrying no CVE.
+    if not external:
+        findings += D.nuclei_findings(nuclei, hostname_of, os_of,
+                                     suppress=suppress_nuclei)
     null_outcomes = K.parse_null_session_outcomes(
         os.path.join(raw_dir, 'null-session.txt'))
     if not external:
@@ -361,7 +367,8 @@ def build(scope_dir, raw_dir, supplied_targets, kb, aliases, fallbacks,
         findings += D.retest_depth_findings(raw_dir, svc, hostname_of, os_of)
     if not external:
         findings += D.web_cve_gap_finding(len(nuclei), anchor)
-    findings += D.host_alive_findings(live, disc, hostname_of, os_of)
+    findings += D.host_alive_findings(live, disc, hostname_of, os_of,
+                                      probe_known=not external)
     findings += D.informational_findings(svc, web, auth_ok, auth_fail,
                                          hostname_of, os_of)
 
@@ -613,7 +620,47 @@ def build(scope_dir, raw_dir, supplied_targets, kb, aliases, fallbacks,
         'locked_out': sum(1 for r in outcomes.values()
                           if D.is_locked(r['statuses'])),
         'no_smb': len(set(live) - set(smb_hosts)),
+        # Whether a credential was OFFERED at all, which is a different
+        # question from whether one worked and is the one the coverage prose
+        # needs. With none offered, every sentence about refusals, lockouts,
+        # directory membership and blocked collection describes an event that
+        # did not occur -- and the report then tells the client to go and fix
+        # a service account. Only the external stage records the distinction,
+        # in its own words, so an internal run keeps the former assumption.
+        'creds_offered': creds_attempted(raw_dir, external, len(auth_ok)),
     }
+
+
+def creds_attempted(raw_dir, external, n_auth_ok):
+    """Was a credentialed logon attempted against anything at all?
+
+    This is the question the coverage prose needs, and it is not the same as
+    "did one succeed". Every sentence about refusals, lockouts, directory
+    membership and blocked collection presupposes an attempt; with none made
+    they describe events that did not happen, and the report then tells the
+    client to go and fix a service account.
+
+    The first version asked whether the run had RECORDED that no credential
+    was supplied. That record is written per host, by the stage that walks the
+    hosts exposing SMB, WinRM or SSH -- so a perimeter exposing none of those
+    produced no record at all, and the fabrications came back on exactly the
+    estate shape an external assessment usually finds. Ask instead whether any
+    attempt left a trace, which cannot be answered by an empty host list.
+
+    An internal run is unchanged: it always reaches the credentialed stage.
+    """
+    if n_auth_ok or not external:
+        return True
+    try:
+        if os.path.getsize(os.path.join(raw_dir, 'auth-status.txt')) > 0:
+            return True
+    except OSError:
+        pass
+    for line in K.read_lines(os.path.join(raw_dir, 'check-state.txt')):
+        f = line.split('\t')
+        if len(f) >= 3 and f[0] == 'credentialed' and f[2] == 'done':
+            return True
+    return False
 
 
 # Per-engagement reconciliation assertions.

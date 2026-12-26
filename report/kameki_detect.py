@@ -1503,7 +1503,8 @@ def extra_smb_findings(banners, smbsec, la, pol, hostname_of, os_of):
     return out
 
 
-def host_alive_findings(live, disc_hosts, hostname_of, os_of):
+def host_alive_findings(live, disc_hosts, hostname_of, os_of,
+                        probe_known=True):
     out = []
     for ip in live:
         d = disc_hosts.get(ip, {})
@@ -1511,11 +1512,17 @@ def host_alive_findings(live, disc_hosts, hostname_of, os_of):
             ip=ip, hostname=hostname_of(ip), os=os_of(ip),
             kb_id='kameki-host-alive-detection', name='Host Alive Detection',
             detection_result=(
-                f"{ip} responded to host discovery (ICMP echo plus TCP SYN to "
-                f"445, 3389 and 22)."
+                f"{ip} responded to host discovery." + (
+                    " The probe was ICMP echo plus TCP SYN to 445, 3389 and "
+                    "22." if probe_known else "")
                 + (f"\nReverse name: {d.get('hostname')}"
                    if d.get('hostname') else '')),
-            evidence_file='discovery.gnmap; live.txt'))
+            # discovery.gnmap is the internal run's file. An external run
+            # proves liveness from its own port sweep and writes no such file,
+            # so citing it sent the reader to evidence that was not there --
+            # in a report that promises every finding names the file behind it.
+            evidence_file=('discovery.gnmap; live.txt' if probe_known
+                           else 'live.txt; open-ports.txt')))
     return out
 
 

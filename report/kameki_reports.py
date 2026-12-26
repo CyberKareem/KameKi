@@ -281,7 +281,13 @@ def build_assessment(ctx, path):
         r.gap(4)
         r.running_head('Part 2b. Supplied Targets Not Assessed (continued)')
         r.table(['IP Address', 'Status'],
-                [[h['ip'], 'No response to ICMP echo or TCP SYN on 445, 3389, 22']
+                # The ports named here are the internal discovery probe's.
+                # An external run sweeps the scope's own port range and never
+                # touches 445/3389/22 unless they are in it, so naming them
+                # told the reader which ports were tried, wrongly.
+                [[h['ip'], ctx.get('unassessed_reason',
+                                   'No response to ICMP echo or TCP SYN '
+                                   'on 445, 3389, 22')]
                  for h in sorted(ctx['unassessed_hosts'],
                                  key=lambda x: ipkey(x['ip']))],
                 [130, 643], aligns=['l', 'l'])

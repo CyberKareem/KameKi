@@ -378,11 +378,58 @@ def _tls(raw_dir, names):
 # ---------------------------------------------------------------------------
 #  Web surface
 # ---------------------------------------------------------------------------
+def _as_nuclei_json(r):
+    """One shape for a template match, whichever producer it came from.
+
+    Returns nuclei's own JSON spelling. A record already in that spelling is
+    passed through; parse_nuclei's underscored shape is translated. Anything
+    else is handed back untouched so the caller's isinstance check still
+    governs.
+    """
+    if not isinstance(r, dict):
+        return r
+    if 'template-id' in r or 'templateID' in r:
+        return r
+    if 'template_id' not in r:
+        return r
+    cls = {}
+    if r.get('cve'):
+        cls['cve-id'] = [r['cve']]
+    if r.get('cwe'):
+        cls['cwe-id'] = [r['cwe']]
+    # parse_nuclei resolves the match to an address and stores it under
+    # 'host'; 'raw_host' keeps the URL it was reached by. Reading 'ip' here
+    # found nothing, and a finding with no address is filed against no host --
+    # it renders in the totals and in no per-host table.
+    addr = r.get('ip') or ''
+    if not addr and re.match(r'^\d{1,3}(?:\.\d{1,3}){3}$', str(r.get('host') or '')):
+        addr = r['host']
+    return {
+        'template-id': r.get('template_id', ''),
+        'host': r.get('raw_host') or r.get('host') or '',
+        'matched-at': r.get('matched_at') or r.get('url') or '',
+        'ip': addr,
+        'matcher-name': r.get('matcher_name') or '',
+        'info': {'name': r.get('name', ''),
+                 'severity': r.get('severity', ''),
+                 'classification': cls},
+    }
+
+
 def _web(raw_dir, nuclei, names):
     out = []
     # Template matches. An unmapped match still produces a finding: a positive
     # result that no mapping covers must not disappear.
-    records = nuclei if isinstance(nuclei, list) else []
+    # kameki_model passes kameki_parse.parse_nuclei's output, whose keys are
+    # underscored -- template_id, matched_at, severity at the top level. This
+    # block read them as nuclei's own JSON, with template-id and info.severity,
+    # so tid came out empty and sev came out ''. Every match then missed
+    # NUCLEI_MAP, missed the info-level demotion, and landed on the generic
+    # entry whose summary opens "A nuclei template carrying a CVE identifier
+    # matched this service" -- which was false for all three matches on the
+    # engagement that exposed this, and which also swallowed a HIGH: a
+    # git-config exposure reported as a medium with an invented CVE claim.
+    records = [_as_nuclei_json(r) for r in nuclei] if isinstance(nuclei, list) else []
     if not records:
         # JSONL, one object per line, which is what nuclei writes and what
         # report/kameki_parse.py reads. Tolerate a single-line array too, since

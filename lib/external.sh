@@ -439,11 +439,22 @@ ext_http(){
     sort -u -o "$RAW/http-probe.txt" "$RAW/http-probe.txt"
 
     if have httpx; then
-      httpx -l "$RAW/http-probe.txt" -silent -json -o "$RAW/httpx.json" \
+      # 2>&1 to /dev/null threw away the one thing needed to act on a
+      # failure here. On a real engagement httpx exited non-zero against a
+      # two-port perimeter and the run reported "HTTP endpoints answering: 0"
+      # -- which reads as no web service, on a scope whose only interesting
+      # asset was a TLS service. The stage is the whole web assessment; its
+      # stderr is not noise.
+      if ! httpx -l "$RAW/http-probe.txt" -silent -json -o "$RAW/httpx.json" \
             -status-code -title -tech-detect -web-server -tls-grab -cdn \
             -follow-redirects -rate-limit "$EXT_HTTP_RATE" -timeout 10 \
-            -retries 1 ${EXT_HTTP_AUTH:+-H "$EXT_HTTP_AUTH"} >/dev/null 2>&1 || \
-        ext_note "httpx exited non-zero" </dev/null
+            -retries 1 ${EXT_HTTP_AUTH:+-H "$EXT_HTTP_AUTH"} \
+            </dev/null 2>"$RAW/httpx.err" >/dev/null; then
+        ext_note "httpx exited non-zero: $(tr '\n' ' ' < "$RAW/httpx.err" | cut -c1-200)"
+        say_err "$(tail -8 "$RAW/httpx.err" 2>/dev/null)" \
+                "httpx printed nothing; the HTTP surface is NOT enumerated"
+        ext_state http scope not-assessed "httpx exited non-zero, so no endpoint was fingerprinted"
+      fi
       python3 - "$RAW" <<'PY' 2>/dev/null || ext_note "httpx json parse failed"
 import json, os, sys
 raw = sys.argv[1]
@@ -490,7 +501,8 @@ PY
     if have gowitness && [ -s "$RAW/http-urls.txt" ] && [ "${EXT_SCREENSHOTS:-1}" -eq 1 ]; then
       mkdir -p "$RAW/screenshots"
       gowitness scan file -f "$RAW/http-urls.txt" --screenshot-path "$RAW/screenshots" \
-        --write-db=false </dev/null >/dev/null 2>&1 || ext_note "gowitness exited non-zero"
+        --write-db=false </dev/null >/dev/null 2>"$RAW/gowitness.err" \
+        || ext_note "gowitness exited non-zero: $(tr '\n' ' ' < "$RAW/gowitness.err" | cut -c1-200)"
     fi
     mark_done exthttp
   fi
