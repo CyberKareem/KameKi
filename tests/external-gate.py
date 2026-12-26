@@ -120,6 +120,26 @@ def tooling_claims():
             ok('a real naabu sweep is claimed as naabu')
         else:
             no('a real naabu sweep is claimed as naabu', 'claimed', got)
+
+        # The adapter writes auth-status.txt on every run. With no credential
+        # attempts it used to write one newline, which has a size, so a scope
+        # with no credentials at all was reported as having been assessed with
+        # netexec. A whitespace-only file is not output.
+        r = fresh()
+        write(r, 'auth-status.txt', '\n')
+        got = tf(r, None)
+        if 'netexec' not in got:
+            ok('a whitespace-only evidence file claims nothing')
+        else:
+            no('a whitespace-only evidence file claims nothing', 'no claim', got)
+
+        r = fresh()
+        write(r, 'auth-status.txt', 'SMB  203.0.113.9  [+] corp\\svc:x\n')
+        got = tf(r, None)
+        if 'netexec' in got:
+            ok('a real credential attempt is claimed as netexec')
+        else:
+            no('a real credential attempt is claimed as netexec', 'claimed', got)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

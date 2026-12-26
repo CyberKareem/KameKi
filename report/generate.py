@@ -32,9 +32,17 @@ def tooling_for(raw_dir, m):
     import os as _os
 
     def _has(name):
+        """Output, not a file. Whitespace is not evidence.
+
+        getsize() > 0 was the test, and a file holding one newline passed it.
+        That is what an empty join writes, so a stage that produced no rows
+        still looked like a stage that ran. Everything that parses these files
+        already treats whitespace as nothing; this makes the claim agree.
+        """
         p = _os.path.join(raw_dir, name)
         try:
-            return _os.path.getsize(p) > 0
+            with open(p, 'rb') as fh:
+                return bool(fh.read(4096).strip())
         except OSError:
             return False
 

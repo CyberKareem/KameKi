@@ -101,7 +101,12 @@ def build_auth_status(src, dst):
             seen.add(line)
             rows.append(line)
     with open(os.path.join(dst, 'auth-status.txt'), 'w', encoding='utf-8') as fh:
-        fh.write("\n".join(rows) + "\n")
+        # With no rows, "\n".join([]) + "\n" is a file one byte long holding a
+        # newline. Everything that PARSES this file treats that as empty, but
+        # the methodology sentence asks whether the file has a size, and one
+        # byte is a size -- so every run with no credentials told the client
+        # it had been produced by orchestrating netexec. Write nothing.
+        fh.write("\n".join(rows) + "\n" if rows else "")
     return len(rows)
 
 
