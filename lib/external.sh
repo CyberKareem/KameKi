@@ -319,7 +319,17 @@ ext_ports(){
   if is_done extports; then info "skipped (resume)"; else
     : > "$RAW/open-ports.txt"
     if have naabu; then
+      # -s is passed explicitly, never left to the default. naabu's default has
+      # been both "s" and "c" across releases and it also depends on whether
+      # the process is privileged, so a run that does not say which it used
+      # cannot report which it used -- and the two fail in different ways. A
+      # SYN sweep needs a raw socket, and on a NAT'd virtual interface, which
+      # is what WSL2 gives you, the SYN/ACK can fail to come back to that
+      # socket: every port then reads as filtered and the estate looks dead.
+      # CONNECT goes through the ordinary socket path and is immune to that.
+      printf 'port scan type: %s\n' "$EXT_SCAN_TYPE" >> "$RAW/engagement.txt"
       if ! naabu -list "$RAW/in-scope-assessed.txt" -p "$EXT_PORTS" -rate "$EXT_RATE" \
+                 -s "$EXT_SCAN_TYPE" \
                  -silent -o "$RAW/naabu.txt" </dev/null 2>"$RAW/naabu.err" >/dev/null; then
         EXT_SCANNER_FAILED=1
         err "the port scanner exited non-zero -- NOTHING was scanned"
@@ -330,7 +340,13 @@ ext_ports(){
     else
       warn "naabu absent: falling back to nmap on the top 1000 ports"
       ext_state ports scope not-assessed "naabu absent, only the top 1000 ports were scanned"
-      nmap -Pn -n --top-ports 1000 --min-rate "$EXT_RATE" -iL "$RAW/in-scope-assessed.txt" \
+      # The fallback honours the same choice, for the same reason: unqualified,
+      # nmap picks SYN when privileged, which is the mode that a NAT'd virtual
+      # interface can break.
+      local _nmap_scan='-sS'
+      [ "$EXT_SCAN_TYPE" = "c" ] && _nmap_scan='-sT'
+      printf 'port scan type: %s (nmap %s)\n' "$EXT_SCAN_TYPE" "$_nmap_scan" >> "$RAW/engagement.txt"
+      nmap -Pn -n "$_nmap_scan" --top-ports 1000 --min-rate "$EXT_RATE" -iL "$RAW/in-scope-assessed.txt" \
            -oG "$RAW/naabu-fallback.gnmap" 2>"$RAW/nmap.err" >/dev/null \
         || { EXT_SCANNER_FAILED=1; err "the fallback port scan also failed"
              say_err "$(tail -8 "$RAW/nmap.err" 2>/dev/null)" "nmap printed nothing"; }

@@ -148,6 +148,35 @@ grep -q 'NOTHING was scanned' "$S/log" \
 grep -q 'filtering device' "$S/log" \
   && ok "and warns that filtering looks identical" \
   || no "and warns that filtering looks identical" present absent
+
+# The scan type is passed explicitly, never left to a default. naabu's default
+# has been both SYN and CONNECT across releases and also varies with privilege,
+# so a run that does not say which it used cannot report which it used -- and a
+# SYN sweep on a NAT'd virtual interface reads every port as filtered, which is
+# a live estate reported as dead.
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/naabu.argv"\nexit 0\n' "$S" > "$S/bin/naabu"
+chmod +x "$S/bin/naabu"
+scan_type_of(){ # run with the given flags, echo the -s value naabu received
+  rm -f "$S/naabu.argv"; rm -rf "$S"/kameki-ext-raw-* "$S/out"
+  ( cd "$S" && PATH="$S/bin:$PATH" EXT_DISCOVER=0 EXT_AMASS=0 \
+      timeout 90 bash "$OLDPWD/kameki.sh" external --org T --scope scope.txt \
+      --safe --out out "$@" ) > "$S/log" 2>&1 || true
+  awk '$0=="-s"{getline; print; exit}' "$S/naabu.argv" 2>/dev/null
+}
+eq(){ [ "$2" = "$3" ] && ok "$1" "$3" || no "$1" "$2" "$3"; }
+eq "the port sweep is a CONNECT scan by default" c "$(scan_type_of)"
+eq "--connect states that explicitly" c "$(scan_type_of --connect)"
+eq "--syn opts into the raw-socket sweep" s "$(scan_type_of --syn)"
+# And the evidence says which, or the report cannot.
+grep -rq 'port scan type: s' "$S"/kameki-ext-raw-*/engagement.txt 2>/dev/null \
+  && ok "the evidence records which scan type ran" \
+  || no "the evidence records which scan type ran" present absent
+( cd "$S" && PATH="$S/bin:$PATH" EXT_DISCOVER=0 EXT_SCAN_TYPE=banana \
+    timeout 90 bash "$OLDPWD/kameki.sh" external --org T --scope scope.txt \
+    --safe --out out ) > "$S/log" 2>&1 || true
+grep -q 'not .banana.' "$S/log" \
+  && ok "an unknown scan type is refused rather than guessed" \
+  || no "an unknown scan type is refused rather than guessed" refused accepted
 rm -rf "$S"
 
 echo

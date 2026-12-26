@@ -416,6 +416,8 @@ cmd_external(){
       --max-assets)    EXT_MAX_ASSETS="$2"; shift 2 ;;
       --max-inscope)   EXT_MAX_INSCOPE="$2"; shift 2 ;;
       --no-discover)   EXT_DISCOVER=0; shift ;;
+      --connect)       EXT_SCAN_TYPE=c; shift ;;
+      --syn)           EXT_SCAN_TYPE=s; shift ;;
       --keep-evidence) KEEP_EVIDENCE=1; shift ;;
       -h|--help)       cmd_usage ;;
       --*)             err "unknown option: $1"
@@ -430,6 +432,18 @@ cmd_external(){
   # better than losing coverage.
   EXT_PORTS="${EXT_PORTS:-1-65535}"
   EXT_RATE="${EXT_RATE:-1000}"
+  # CONNECT by default. SYN is faster and is the conventional privileged sweep,
+  # but it needs a raw socket, and the one failure it produces is the one this
+  # tool exists to prevent: on a NAT'd virtual interface the SYN/ACK may never
+  # reach that socket, every port reads filtered, and a live estate is reported
+  # as not responding. CONNECT uses the ordinary socket path, so a filtered
+  # result means the path really is filtered. --syn opts back in where the
+  # extra speed over 65535 ports matters.
+  EXT_SCAN_TYPE="${EXT_SCAN_TYPE:-c}"
+  case "$EXT_SCAN_TYPE" in
+    c|s) ;;
+    *) err "--connect or --syn, not '$EXT_SCAN_TYPE'"; exit 1 ;;
+  esac
   EXT_HTTP_RATE="${EXT_HTTP_RATE:-50}"
   EXT_VERSION_INTENSITY="${EXT_VERSION_INTENSITY:-7}"
   EXT_MINCVSS="${EXT_MINCVSS:-5.0}"

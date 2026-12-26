@@ -409,6 +409,14 @@ this reason.
 `scope.txt` holds domains, hostnames, addresses or networks, one per line. The
 run ends with the same four files a credentialed internal run produces.
 
+The port sweep is a **CONNECT** scan by default, and the scan type is written
+into `engagement.txt` so the report can say which one ran. `--syn` is faster
+over 65535 ports, but it needs a raw socket, and on a NAT'd virtual interface —
+WSL2, and some VM networking — the reply can fail to reach that socket. Every
+port then reads as filtered, which is a live estate reported as not responding:
+the one mistake this tool exists to prevent. If you take the speed, confirm one
+known-open port answers before you trust an all-quiet result.
+
 **A domain in scope does not put its addresses in scope.** A published name
 routinely resolves to a CDN edge, a SaaS tenant or a shared host the client
 neither owns nor can authorise, so Stage E1 is a gate: an address is probed only
